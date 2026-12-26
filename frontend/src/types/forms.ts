@@ -7,7 +7,34 @@ export type FormFieldType =
   | 'multiple_choice_multi'
   | 'email'
   | 'phone'
-  | 'date';
+  | 'date'
+  | 'image_upload';
+
+export interface ImageFieldConfig {
+  max_files: number;
+  max_size_mb: number;
+}
+
+export interface UploadedFormImage {
+  media_id: string;
+  claim_token?: string;
+  public_id?: string;
+  url: string;
+  thumbnail_url: string;
+  filename: string;
+  size_bytes: number;
+  width: number;
+  height: number;
+}
+
+export interface SummaryImageSample {
+  url: string;
+  thumbnail_url: string;
+  filename: string;
+  size_bytes?: number;
+  width?: number;
+  height?: number;
+}
 
 export interface FormBackgroundConfig {
   type: 'color' | 'image' | 'gradient';
@@ -29,6 +56,7 @@ export interface FormField {
     min_date?: string | null;
     max_date?: string | null;
   } | null;
+  image_config?: ImageFieldConfig | null;
 }
 
 export interface FormListItem {
@@ -54,7 +82,12 @@ export interface Form extends FormListItem {
 
 // ─── Answer types ──────────────────────────────────────────────────────────
 
-export type AnswerValue = string | string[] | null;
+export type AnswerValue =
+  | string
+  | string[]
+  | UploadedFormImage[]
+  | Array<{ media_id: string; claim_token?: string }>
+  | null;
 
 export interface AnswerIn {
   field_id: string;
@@ -82,6 +115,8 @@ export interface ResponseSummaryField {
   text_count: number | null;
   total_responses?: number;
   answered_count?: number;
+  total_images?: number | null;
+  sample_images?: SummaryImageSample[] | null;
 }
 
 // ─── Public form ───────────────────────────────────────────────────────────

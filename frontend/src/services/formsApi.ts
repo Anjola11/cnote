@@ -7,6 +7,7 @@ import type {
   FormResponseItem,
   PublicForm,
   ResponseSummaryField,
+  UploadedFormImage,
 } from '../types/forms';
 
 export const formsApi = {
@@ -163,4 +164,37 @@ export const publicFormsApi = {
 
   submitResponse: (formId: string, answers: AnswerIn[], idempotencyKey?: string) =>
     api.post(`/public/forms/${formId}/responses`, { answers, idempotency_key: idempotencyKey }).then(r => r.data),
+
+  uploadFieldImage: (
+    formId: string,
+    fieldId: string,
+    file: File,
+    onProgress?: (percent: number) => void
+  ) => {
+    const form = new FormData();
+    form.append('file', file);
+    return api
+      .post<{ data: UploadedFormImage }>(
+        `/public/forms/${formId}/fields/${fieldId}/upload`,
+        form,
+        {
+          headers: { 'Content-Type': 'multipart/form-data' },
+          onUploadProgress: onProgress
+            ? (evt) => {
+                if (evt.total && evt.total > 0) {
+                  onProgress(Math.min(100, Math.round((evt.loaded / evt.total) * 100)));
+                }
+              }
+            : undefined,
+        }
+      )
+      .then(r => r.data.data);
+  },
+
+  deleteUploadedImage: (formId: string, mediaId: string, claimToken: string) =>
+    api
+      .delete(`/public/forms/${formId}/uploads/${mediaId}`, {
+        params: { claim_token: claimToken },
+      })
+      .then(r => r.data),
 };

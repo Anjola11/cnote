@@ -15,6 +15,11 @@ class DateFieldConfig(BaseModel):
     max_date: Optional[str] = None
 
 
+class ImageFieldConfig(BaseModel):
+    max_files: int = Field(default=1, ge=1, le=5)
+    max_size_mb: int = Field(default=5, ge=1, le=10)
+
+
 class FormFieldCreate(BaseModel):
     type: FormFieldType
     label: str = ""
@@ -23,6 +28,7 @@ class FormFieldCreate(BaseModel):
     allow_other: bool = False
     page: int = 0
     date_config: Optional[DateFieldConfig] = None
+    image_config: Optional[ImageFieldConfig] = None
 
 
 class FormFieldUpdate(BaseModel):
@@ -33,6 +39,7 @@ class FormFieldUpdate(BaseModel):
     page: Optional[int] = None
     type: Optional[FormFieldType] = None
     date_config: Optional[DateFieldConfig] = None
+    image_config: Optional[ImageFieldConfig] = None
 
 
 class FormFieldOut(BaseModel):
@@ -48,6 +55,7 @@ class FormFieldOut(BaseModel):
     options: Optional[list[str]] = None
     allow_other: bool
     date_config: Optional[DateFieldConfig] = None
+    image_config: Optional[ImageFieldConfig] = None
 
 
 class FieldReorderBody(BaseModel):
@@ -149,6 +157,15 @@ class FormResponseOut(BaseModel):
     answers: list[AnswerOut] = []
 
 
+class SummaryImageSample(BaseModel):
+    url: str
+    thumbnail_url: str
+    filename: str
+    size_bytes: int = 0
+    width: int = 0
+    height: int = 0
+
+
 class ResponseSummaryFieldOut(BaseModel):
     field_id: UUID
     label: str
@@ -157,6 +174,25 @@ class ResponseSummaryFieldOut(BaseModel):
     text_count: Optional[int] = None  # for text fields
     total_responses: int = 0
     answered_count: int = 0
+    total_images: Optional[int] = None
+    sample_images: Optional[list[SummaryImageSample]] = None
+
+
+class PublicImageUploadOut(BaseModel):
+    media_id: UUID
+    claim_token: str
+    url: str
+    thumbnail_url: str
+    filename: str
+    size_bytes: int
+    width: int
+    height: int
+
+
+class PublicImageUploadResponse(BaseModel):
+    success: bool
+    message: str
+    data: PublicImageUploadOut
 
 
 # ─── Public Form Schema ───────────────────────────────────────────────────────

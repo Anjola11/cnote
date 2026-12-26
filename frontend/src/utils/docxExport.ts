@@ -13,10 +13,16 @@ import {
   PageNumber,
   HeadingLevel,
   AlignmentType,
+  ExternalHyperlink,
+  ImageRun,
 } from 'docx';
 import { format } from 'date-fns';
 import { formatHumanDate } from './dateFormat';
-import type { Form, FormResponseItem } from '../types/forms';
+import { isSafeHttpUrl, isUploadedImageList, toWordSafeThumbnailUrl } from './imageUpload';
+import type { Form, FormResponseItem, UploadedFormImage } from '../types/forms';
+
+export const MAX_EMBEDDED_DOCX_IMAGES = 150;
+const MAX_DOCX_THUMB_BYTES = 512 * 1024;
 
 export interface DocxExportOptions {
   orientation: 'portrait' | 'landscape';
@@ -27,10 +33,14 @@ export interface DocxExportOptions {
   includeTimestamp: boolean;
   includeResponseId: boolean;
   selectedFieldIds: string[];
+  embedImages?: boolean;
 }
 
 export function formatCellValue(val: any, fieldType?: string): string {
   if (val === null || val === undefined || val === '') return '—';
+  if (fieldType === 'image_upload' && isUploadedImageList(val)) {
+    return val.map(item => `${item.filename}: ${item.url}`).join('\n');
+  }
   if (Array.isArray(val)) {
     return val.length > 0 ? val.join(', ') : '—';
   }
@@ -38,6 +48,134 @@ export function formatCellValue(val: any, fieldType?: string): string {
     return formatHumanDate(String(val));
   }
   return String(val);
+}
+
+interface FetchedThumb {
+  data: ArrayBuffer;
+  type: 'jpg' | 'png';
+  width: number;
+  height: number;
+}
+
+function fitThumbnail(origW: number, origH: number, maxW = 110, maxH = 85): { width: number; height: number } {
+  if (!origW || !origH) return { width: 90, height: 68 };
+  const scale = Math.min(maxW / origW, maxH / origH, 1);
+  return {
+    width: Math.max(24, Math.round(origW * scale)),
+    height: Math.max(24, Math.round(origH * scale)),
+  };
+}
+
+async function fetchWordThumbnails(images: UploadedFormImage[]): Promise<Map<string, FetchedThumb>> {
+  const uniqueByUrl = new Map<string, UploadedFormImage>();
+  for (const img of images) {
+    if (uniqueByUrl.size >= MAX_EMBEDDED_DOCX_IMAGES) break;
+    if (isSafeHttpUrl(img.url) && !uniqueByUrl.has(img.url)) {
+      uniqueByUrl.set(img.url, img);
+    }
+  }
+  const entries = Array.from(uniqueByUrl.values());
+  const results = new Map<string, FetchedThumb>();
+  const concurrency = 4;
+  let cursor = 0;
+
+  async function worker() {
+    while (cursor < entries.length) {
+      const idx = cursor++;
+      const img = entries[idx];
+      // Always derive Word-safe JPEG from canonical img.url (never thumbnail_url containing f_auto)
+      const thumbUrl = toWordSafeThumbnailUrl(img.url);
+      if (!thumbUrl) continue;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
+      try {
+        const res = await fetch(thumbUrl, { signal: controller.signal });
+        if (!res.ok) continue;
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        let imgType: 'jpg' | 'png' | null = null;
+        if (ct.includes('image/jpeg') || ct.includes('image/jpg')) imgType = 'jpg';
+        else if (ct.includes('image/png')) imgType = 'png';
+        if (!imgType) continue;
+
+        const data = await res.arrayBuffer();
+        if (data.byteLength === 0 || data.byteLength > MAX_DOCX_THUMB_BYTES) continue;
+
+        const dims = fitThumbnail(img.width, img.height);
+        results.set(img.url, { data, type: imgType, ...dims });
+      } catch {
+        // Fall back to clickable hyperlink if thumbnail cannot be fetched
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, entries.length) }, () => worker()));
+  return results;
+}
+
+function buildImageCellParagraphs(
+  images: UploadedFormImage[],
+  thumbMap: Map<string, FetchedThumb>,
+  embedImages: boolean
+): Paragraph[] {
+  if (images.length === 0) {
+    return [
+      new Paragraph({
+        children: [new TextRun({ text: '—', size: 17, font: 'Segoe UI', color: '334155' })],
+      }),
+    ];
+  }
+
+  const paragraphs: Paragraph[] = [];
+  for (const img of images) {
+    const thumb = embedImages ? thumbMap.get(img.url) : undefined;
+    if (thumb) {
+      paragraphs.push(
+        new Paragraph({
+          children: [
+            new ImageRun({
+              type: thumb.type,
+              data: thumb.data,
+              transformation: { width: thumb.width, height: thumb.height },
+            }),
+          ],
+          spacing: { after: 40 },
+        })
+      );
+    }
+    const label = img.filename || 'View image';
+    paragraphs.push(
+      new Paragraph({
+        children: isSafeHttpUrl(img.url)
+          ? [
+              new ExternalHyperlink({
+                link: img.url,
+                children: [
+                  new TextRun({
+                    text: label,
+                    style: 'Hyperlink',
+                    color: '4C3A94',
+                    underline: {},
+                    size: 16,
+                    font: 'Segoe UI',
+                  }),
+                ],
+              }),
+            ]
+          : [
+              new TextRun({
+                text: label,
+                size: 16,
+                font: 'Segoe UI',
+                color: '334155',
+              }),
+            ],
+        spacing: { after: 80 },
+      })
+    );
+  }
+  return paragraphs;
 }
 
 /**
@@ -219,30 +357,61 @@ export async function generateResponsesDocx(
     (options.includeResponseId ? 1 : 0) +
     (options.includeTimestamp ? 1 : 0);
 
+  // Pre-fetch Word-safe JPEG thumbnails when user opted to embed images
+  let thumbMap = new Map<string, FetchedThumb>();
+  if (options.embedImages) {
+    const allImages: UploadedFormImage[] = [];
+    for (const res of responses) {
+      const ansMap = answerMapsByResponse.get(res.id);
+      if (!ansMap) continue;
+      for (const field of activeFields) {
+        if (field.type === 'image_upload') {
+          const val = ansMap.get(field.id);
+          if (isUploadedImageList(val)) {
+            allImages.push(...val);
+          }
+        }
+      }
+    }
+    if (allImages.length > 0) {
+      thumbMap = await fetchWordThumbnails(allImages);
+    }
+  }
+
   // Data rows
   const dataRows = responses.map((res, index) => {
     const isEven = index % 2 === 1;
     const ansMap = answerMapsByResponse.get(res.id);
     return new TableRow({
       cantSplit: true, // Prevents row from being split across page boundaries
-      children: columns.map((col, colIdx) => new TableCell({
-        width: { size: col.widthPercent || 10, type: WidthType.PERCENTAGE },
-        shading: isEven ? { fill: 'F8FAFC' } : undefined, // subtle zebra stripe
-        margins: cellMargins,
-        borders: bordersConfig,
-        children: [
-          new Paragraph({
-            children: [
-              new TextRun({
-                text: colIdx < sysColCount ? col.getValue(res, index) : formatCellValue(ansMap?.get(col.key), col.fieldType),
-                size: 17, // 8.5pt
-                font: 'Segoe UI',
-                color: '334155', // slate-700
-              }),
-            ],
-          }),
-        ],
-      })),
+      children: columns.map((col, colIdx) => {
+        const rawVal = colIdx >= sysColCount ? ansMap?.get(col.key) : undefined;
+        const children =
+          colIdx >= sysColCount && col.fieldType === 'image_upload' && isUploadedImageList(rawVal)
+            ? buildImageCellParagraphs(rawVal, thumbMap, Boolean(options.embedImages))
+            : [
+                new Paragraph({
+                  children: [
+                    new TextRun({
+                      text:
+                        colIdx < sysColCount
+                          ? col.getValue(res, index)
+                          : formatCellValue(rawVal, col.fieldType),
+                      size: 17, // 8.5pt
+                      font: 'Segoe UI',
+                      color: '334155', // slate-700
+                    }),
+                  ],
+                }),
+              ];
+        return new TableCell({
+          width: { size: col.widthPercent || 10, type: WidthType.PERCENTAGE },
+          shading: isEven ? { fill: 'F8FAFC' } : undefined, // subtle zebra stripe
+          margins: cellMargins,
+          borders: bordersConfig,
+          children,
+        });
+      }),
     });
   });
 

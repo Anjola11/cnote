@@ -4,7 +4,9 @@ import toast from 'react-hot-toast';
 import Button from '../ui/Button';
 import DatePicker from '../ui/DatePicker';
 import { formatHumanDate } from '../../utils/dateFormat';
-import type { AnswerIn, FormField, FormResponseItem } from '../../types/forms';
+import { formatFileSize, isUploadedImageList } from '../../utils/imageUpload';
+import type { LightboxImageItem } from './ImageLightbox';
+import type { AnswerIn, FormField, FormResponseItem, UploadedFormImage } from '../../types/forms';
 import './ResponseDetailDrawer.css';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -23,6 +25,7 @@ interface ResponseDetailDrawerProps {
   onNext: () => void;
   onDelete: (responseId: string) => void;
   onSave: (responseId: string, answers: AnswerIn[]) => Promise<void>;
+  onOpenImage?: (images: LightboxImageItem[], index: number) => void;
 }
 
 function getFieldAnswerMap(response: FormResponseItem | null): Map<string, any> {
@@ -61,6 +64,7 @@ export default function ResponseDetailDrawer({
   onNext,
   onDelete,
   onSave,
+  onOpenImage,
 }: ResponseDetailDrawerProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [draftValues, setDraftValues] = useState<Record<string, any>>({});
@@ -129,6 +133,8 @@ export default function ResponseDetailDrawer({
         } else {
           nextDraft[f.id] = strVal;
         }
+      } else if (f.type === 'image_upload') {
+        nextDraft[f.id] = isUploadedImageList(raw) ? raw.map(item => ({ ...item })) : [];
       } else {
         nextDraft[f.id] = raw != null ? String(raw) : '';
       }
@@ -316,6 +322,21 @@ export default function ResponseDetailDrawer({
                       )}
                       {rawVal == null || rawVal === '' || (Array.isArray(rawVal) && rawVal.length === 0) ? (
                         <span className="resp-drawer__empty-val">—</span>
+                      ) : field.type === 'image_upload' && isUploadedImageList(rawVal) ? (
+                        <div className="resp-drawer__gallery">
+                          {rawVal.map((img, idx) => (
+                            <button
+                              key={img.media_id || `${img.url}-${idx}`}
+                              type="button"
+                              className="resp-drawer__gallery-item"
+                              onClick={() => onOpenImage?.(rawVal, idx)}
+                              title={img.filename}
+                            >
+                              <img src={img.thumbnail_url || img.url} alt={img.filename} loading="lazy" decoding="async" />
+                              <span className="resp-drawer__gallery-name">{img.filename}</span>
+                            </button>
+                          ))}
+                        </div>
                       ) : field.type === 'date' ? (
                         <span>{formatHumanDate(String(rawVal))}</span>
                       ) : Array.isArray(rawVal) ? (
@@ -332,7 +353,62 @@ export default function ResponseDetailDrawer({
                     </div>
                   ) : (
                     <div className="resp-drawer__editor">
-                      {field.type === 'long_answer' ? (
+                      {field.type === 'image_upload' ? (
+                        <div className="resp-drawer__edit-gallery">
+                          {(() => {
+                            const origList: UploadedFormImage[] = isUploadedImageList(rawVal) ? rawVal : [];
+                            const keptList: UploadedFormImage[] = Array.isArray(draftValues[field.id])
+                              ? draftValues[field.id]
+                              : [];
+                            const keptIds = new Set(keptList.map(i => i.media_id));
+                            if (origList.length === 0) {
+                              return <span className="resp-drawer__empty-val">No images attached</span>;
+                            }
+                            return origList.map(img => {
+                              const isKept = keptIds.has(img.media_id);
+                              return (
+                                <div
+                                  key={img.media_id}
+                                  className={`resp-drawer__edit-img-row ${!isKept ? 'resp-drawer__edit-img-row--removed' : ''}`}
+                                >
+                                  <img
+                                    src={img.thumbnail_url || img.url}
+                                    alt={img.filename}
+                                    loading="lazy"
+                                    decoding="async"
+                                    width={40}
+                                    height={40}
+                                    className="resp-drawer__edit-thumb"
+                                  />
+                                  <div className="resp-drawer__edit-img-info">
+                                    <span>{img.filename}</span>
+                                    <small>{formatFileSize(img.size_bytes)}</small>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    className="resp-drawer__edit-img-btn"
+                                    onClick={() => {
+                                      setDraftValues(prev => {
+                                        const cur: UploadedFormImage[] = Array.isArray(prev[field.id])
+                                          ? prev[field.id]
+                                          : [];
+                                        return {
+                                          ...prev,
+                                          [field.id]: isKept
+                                            ? cur.filter(item => item.media_id !== img.media_id)
+                                            : [...cur, img],
+                                        };
+                                      });
+                                    }}
+                                  >
+                                    {isKept ? 'Remove' : 'Undo'}
+                                  </button>
+                                </div>
+                              );
+                            });
+                          })()}
+                        </div>
+                      ) : field.type === 'long_answer' ? (
                         <textarea
                           className={`resp-drawer__input resp-drawer__textarea ${fieldError ? 'resp-drawer__input--error' : ''}`}
                           rows={4}

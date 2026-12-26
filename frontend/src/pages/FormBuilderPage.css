@@ -950,3 +950,80 @@
   border-color: var(--accent);
 }
 
+/* Image upload field config */
+.field-card__image-config {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+}
+
+.field-card__image-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.field-card__image-preview i {
+  color: var(--accent);
+  font-size: 16px;
+}
+
+.field-card__image-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.field-card__image-control {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 140px;
+  flex: 1;
+}
+
+.field-card__image-control label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.field-card__image-control select {
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.form-builder-settings__quota-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, #d97706 40%, var(--border));
+  background: color-mix(in srgb, #d97706 10%, var(--bg-card));
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.form-builder-settings__quota-warn i {
+  color: #d97706;
+  margin-top: 2px;
+}
+

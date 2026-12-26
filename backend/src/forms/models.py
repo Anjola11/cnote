@@ -26,6 +26,7 @@ class FormFieldType(str, Enum):
     EMAIL = "email"
     PHONE = "phone"
     DATE = "date"
+    IMAGE_UPLOAD = "image_upload"
 
 
 class Form(SQLModel, table=True):
@@ -105,6 +106,10 @@ class FormField(SQLModel, table=True):
         default=None,
         sa_column=Column(pg.JSONB, nullable=True),
     )
+    image_config: Optional[dict] = Field(
+        default=None,
+        sa_column=Column(pg.JSONB, nullable=True),
+    )
 
     form: Optional[Form] = Relationship(back_populates="fields")
     answers: List["FormAnswer"] = Relationship(
@@ -156,3 +161,38 @@ class FormAnswer(SQLModel, table=True):
 
     response: Optional[FormResponse] = Relationship(back_populates="answers")
     field: Optional[FormField] = Relationship(back_populates="answers")
+
+
+class FormMediaUpload(SQLModel, table=True):
+    __tablename__ = "form_media_upload"
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    form_id: uuid.UUID = Field(foreign_key="forms.id", index=True)
+    field_id: uuid.UUID = Field(foreign_key="form_fields.id", index=True)
+    owner_uid: uuid.UUID = Field(foreign_key="users.uid", index=True)
+    response_id: Optional[uuid.UUID] = Field(
+        default=None,
+        foreign_key="form_responses.id",
+        index=True,
+    )
+
+    cloudinary_public_id: str = Field(unique=True, index=True)
+    url: str
+    thumbnail_url: str
+    original_filename: str = Field(default="image")
+    size_bytes: int
+    width: int = Field(default=0)
+    height: int = Field(default=0)
+    format: str = Field(default="")
+
+    claim_token: str
+    status: str = Field(default="pending", index=True)
+
+    created_at: datetime = Field(
+        default_factory=utc_now,
+        sa_column=Column(pg.TIMESTAMP(timezone=True), index=True, nullable=False),
+    )
+    expires_at: Optional[datetime] = Field(
+        default=None,
+        sa_column=Column(pg.TIMESTAMP(timezone=True), index=True, nullable=True),
+    )

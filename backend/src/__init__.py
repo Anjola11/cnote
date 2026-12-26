@@ -22,7 +22,7 @@ from src.notes.routes import notes_router, public_notes_router
 from src.forms.routes import forms_router, public_forms_router
 from src.preferences.routes import preferences_router
 from src.seo.routes import seo_router
-from src.notes.tasks import purge_deleted_notes_loop
+from src.notes.tasks import purge_deleted_notes_loop, purge_orphaned_form_uploads_loop
 
 
 @asynccontextmanager
@@ -32,15 +32,19 @@ async def lifespan(app: FastAPI):
     logger.info("server starting")
     await check_redis_connection()
     purge_task = asyncio.create_task(purge_deleted_notes_loop())
+    orphan_forms_task = asyncio.create_task(purge_orphaned_form_uploads_loop())
     app.state.purge_task = purge_task
+    app.state.orphan_forms_task = orphan_forms_task
     yield
 
-    logger.info("Shutting down background purge task")
+    logger.info("Shutting down background purge tasks")
     purge_task.cancel()
-    try:
-        await purge_task
-    except asyncio.CancelledError:
-        pass
+    orphan_forms_task.cancel()
+    for bg_task in (purge_task, orphan_forms_task):
+        try:
+            await bg_task
+        except asyncio.CancelledError:
+            pass
 
     logger.info("Closing Redis Connection")
     if redis_client:
@@ -66,6 +70,27 @@ app.state.limiter = limiter
 
 origins = Config.ALLOWED_ORIGINS
 allowed_origins_set = {o.rstrip("/") for o in origins}
+
+
+@app.middleware("http")
+async def upload_size_guard_middleware(request: Request, call_next):
+    # Reject oversized public form image uploads BEFORE Starlette buffers multipart body
+    if request.method == "POST" and request.url.path.startswith("/api/v1/public/forms/") and request.url.path.endswith("/upload"):
+        raw_len = request.headers.get("content-length")
+        if raw_len:
+            try:
+                if int(raw_len) > (10 * 1024 * 1024 + 512 * 1024):
+                    return JSONResponse(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        content={
+                            "success": False,
+                            "message": "File exceeds maximum size of 10MB",
+                            "data": None,
+                        },
+                    )
+            except ValueError:
+                pass
+    return await call_next(request)
 
 
 @app.middleware("http")

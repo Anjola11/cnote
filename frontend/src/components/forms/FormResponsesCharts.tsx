@@ -7,6 +7,7 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from 'recharts';
+import type { LightboxImageItem } from './ImageLightbox';
 import type { ResponseSummaryField } from '../../types/forms';
 
 interface FormResponsesChartsProps {
@@ -15,6 +16,7 @@ interface FormResponsesChartsProps {
   latestSubmittedAt?: string | null;
   isLoading?: boolean;
   onViewTable: () => void;
+  onOpenImage?: (images: LightboxImageItem[], index: number) => void;
 }
 
 const CHART_PALETTE = [
@@ -36,6 +38,7 @@ const FIELD_TYPE_LABELS: Record<string, string> = {
   email: 'Email',
   phone: 'Phone',
   date: 'Date',
+  image_upload: 'Image upload',
 };
 
 export default function FormResponsesCharts({
@@ -44,6 +47,7 @@ export default function FormResponsesCharts({
   latestSubmittedAt,
   isLoading = false,
   onViewTable,
+  onOpenImage,
 }: FormResponsesChartsProps) {
   const [chartModes, setChartModes] = useState<Record<string, 'bar' | 'donut'>>({});
 
@@ -267,7 +271,9 @@ export default function FormResponsesCharts({
                   </div>
                   <div className="responses-text-summary__footer">
                     <span className="responses-chart-card__text-note">
-                      {answered} response{answered !== 1 ? 's' : ''} collected
+                      {field.type === 'image_upload'
+                        ? `${field.total_images ?? 0} image${(field.total_images ?? 0) === 1 ? '' : 's'} uploaded across ${answered} response${answered === 1 ? '' : 's'}`
+                        : `${answered} response${answered !== 1 ? 's' : ''} collected`}
                     </span>
                     <button
                       type="button"
@@ -277,6 +283,21 @@ export default function FormResponsesCharts({
                       Inspect in Table <i className="fa-solid fa-arrow-right" />
                     </button>
                   </div>
+                  {field.type === 'image_upload' && field.sample_images && field.sample_images.length > 0 && (
+                    <div className="responses-img-gallery">
+                      {field.sample_images.map((img, idx) => (
+                        <button
+                          key={`${img.url}-${idx}`}
+                          type="button"
+                          className="responses-img-gallery__item"
+                          onClick={() => onOpenImage?.(field.sample_images!, idx)}
+                          title={img.filename}
+                        >
+                          <img src={img.thumbnail_url || img.url} alt={img.filename} loading="lazy" decoding="async" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

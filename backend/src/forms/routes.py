@@ -2,11 +2,12 @@ from typing import Optional
 from uuid import UUID
 import re
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from src.db.main import get_session
+from src.fileUpload.main import FileUploadServices
 from src.forms.schemas import (
     DeletedFormsListResponse,
     FieldReorderBody,
@@ -19,6 +20,7 @@ from src.forms.schemas import (
     FormsListResponse,
     FormUpdate,
     PublicFormResponse,
+    PublicImageUploadResponse,
     ResponsesListResponse,
     ResponsesSummaryResponse,
     SubmitResponseIn,
@@ -40,6 +42,10 @@ public_forms_router = APIRouter()
 
 def get_form_services() -> FormServices:
     return FormServices()
+
+
+def get_file_upload_services() -> FileUploadServices:
+    return FileUploadServices()
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -256,11 +262,18 @@ async def delete_field(
     request: Request,
     form_id: UUID,
     field_id: UUID,
+    background_tasks: BackgroundTasks,
     user_id=Depends(get_verified_user_id),
     session: AsyncSession = Depends(get_session),
     form_services: FormServices = Depends(get_form_services),
 ):
-    result = await form_services.delete_field(form_id=form_id, field_id=field_id, user_id=user_id, session=session)
+    result = await form_services.delete_field(
+        form_id=form_id,
+        field_id=field_id,
+        user_id=user_id,
+        session=session,
+        background_tasks=background_tasks,
+    )
     return success_response(message="Field deleted", data=result)
 
 
@@ -371,6 +384,7 @@ async def delete_response(
     request: Request,
     form_id: UUID,
     response_id: UUID,
+    background_tasks: BackgroundTasks,
     user_id=Depends(get_verified_user_id),
     session: AsyncSession = Depends(get_session),
     form_services: FormServices = Depends(get_form_services),
@@ -380,6 +394,7 @@ async def delete_response(
         response_id=response_id,
         user_id=user_id,
         session=session,
+        background_tasks=background_tasks,
     )
     return success_response(message="Response deleted successfully", data=result)
 
@@ -390,6 +405,7 @@ async def bulk_delete_responses(
     request: Request,
     form_id: UUID,
     body: BulkDeleteResponsesIn,
+    background_tasks: BackgroundTasks,
     user_id=Depends(get_verified_user_id),
     session: AsyncSession = Depends(get_session),
     form_services: FormServices = Depends(get_form_services),
@@ -399,6 +415,7 @@ async def bulk_delete_responses(
         response_ids=body.response_ids,
         user_id=user_id,
         session=session,
+        background_tasks=background_tasks,
     )
     return success_response(message="Responses deleted successfully", data=result)
 
@@ -409,6 +426,7 @@ async def bulk_delete_responses_post(
     request: Request,
     form_id: UUID,
     body: BulkDeleteResponsesIn,
+    background_tasks: BackgroundTasks,
     user_id=Depends(get_verified_user_id),
     session: AsyncSession = Depends(get_session),
     form_services: FormServices = Depends(get_form_services),
@@ -418,6 +436,7 @@ async def bulk_delete_responses_post(
         response_ids=body.response_ids,
         user_id=user_id,
         session=session,
+        background_tasks=background_tasks,
     )
     return success_response(message="Responses deleted successfully", data=result)
 
@@ -429,6 +448,7 @@ async def edit_response(
     form_id: UUID,
     response_id: UUID,
     body: EditResponseIn,
+    background_tasks: BackgroundTasks,
     user_id=Depends(get_verified_user_id),
     session: AsyncSession = Depends(get_session),
     form_services: FormServices = Depends(get_form_services),
@@ -439,7 +459,8 @@ async def edit_response(
         answers_input=body.answers,
         user_id=user_id,
         session=session,
-      )
+        background_tasks=background_tasks,
+    )
     return success_response(message="Response updated", data=updated)
 
 
@@ -473,3 +494,51 @@ async def submit_form_response(
 ):
     result = await form_services.submit_response(form_id=form_id, submission=body, session=session)
     return success_response(message="Response submitted successfully", data=result)
+
+
+@public_forms_router.post(
+    "/forms/{form_id}/fields/{field_id}/upload",
+    response_model=PublicImageUploadResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+@limiter.limit("15/10minutes")
+async def upload_public_form_image(
+    request: Request,
+    form_id: UUID,
+    field_id: UUID,
+    file: UploadFile = File(...),
+    session: AsyncSession = Depends(get_session),
+    form_services: FormServices = Depends(get_form_services),
+    file_upload_services: FileUploadServices = Depends(get_file_upload_services),
+):
+    data = await form_services.upload_public_form_image(
+        form_id=form_id,
+        field_id=field_id,
+        file=file,
+        session=session,
+        file_upload_services=file_upload_services,
+    )
+    return success_response(message="Image uploaded successfully", data=data)
+
+
+@public_forms_router.delete("/forms/{form_id}/uploads/{media_id}", status_code=status.HTTP_200_OK)
+@limiter.limit("30/10minutes")
+async def delete_public_form_upload(
+    request: Request,
+    form_id: UUID,
+    media_id: UUID,
+    background_tasks: BackgroundTasks,
+    claim_token: str = Query(..., min_length=16, max_length=128),
+    session: AsyncSession = Depends(get_session),
+    form_services: FormServices = Depends(get_form_services),
+    file_upload_services: FileUploadServices = Depends(get_file_upload_services),
+):
+    result = await form_services.delete_public_form_upload(
+        form_id=form_id,
+        media_id=media_id,
+        claim_token=claim_token,
+        session=session,
+        file_upload_services=file_upload_services,
+        background_tasks=background_tasks,
+    )
+    return success_response(message="Uploaded image removed", data=result)
