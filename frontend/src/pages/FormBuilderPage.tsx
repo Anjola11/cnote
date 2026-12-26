@@ -36,6 +36,7 @@ import {
   useUploadFormLogo,
   isTempId,
 } from '../hooks/useForms';
+import { useAuth } from '../context/AuthContext';
 import type { Form, FormField, FormFieldType } from '../types/forms';
 import './FormBuilderPage.css';
 
@@ -49,6 +50,7 @@ const FIELD_TYPE_LABELS: Record<FormFieldType, string> = {
   email: 'Email',
   phone: 'Phone',
   date: 'Date',
+  image_upload: 'Image Upload',
 };
 
 const FIELD_TYPE_ICONS: Record<FormFieldType, string> = {
@@ -59,6 +61,7 @@ const FIELD_TYPE_ICONS: Record<FormFieldType, string> = {
   email: 'fa-solid fa-envelope',
   phone: 'fa-solid fa-phone',
   date: 'fa-solid fa-calendar',
+  image_upload: 'fa-solid fa-image',
 };
 
 const BG_PRESETS = [
@@ -159,6 +162,9 @@ function SortableFieldCard({
     }
     if (type === 'date' && !field.date_config) {
       patch.date_config = { include_year: true, min_date: null, max_date: null };
+    }
+    if (type === 'image_upload' && !field.image_config) {
+      patch.image_config = { max_files: 1, max_size_mb: 5 };
     }
 
     onEditField(field.id, patch);
@@ -452,6 +458,64 @@ function SortableFieldCard({
             </div>
           )}
 
+          {/* Image upload config */}
+          {field.type === 'image_upload' && (
+            <div className="field-card__image-config">
+              <div className="field-card__image-preview">
+                <i className="fa-solid fa-cloud-arrow-up" aria-hidden="true" />
+                <span>
+                  Respondents can upload up to{' '}
+                  <strong>{field.image_config?.max_files ?? 1}</strong>{' '}
+                  {(field.image_config?.max_files ?? 1) === 1 ? 'image' : 'images'} (max{' '}
+                  <strong>{field.image_config?.max_size_mb ?? 5} MB</strong> each)
+                </span>
+              </div>
+              <div className="field-card__image-controls">
+                <div className="field-card__image-control">
+                  <label htmlFor={`max-files-${field.id}`}>Max images</label>
+                  <select
+                    id={`max-files-${field.id}`}
+                    value={field.image_config?.max_files ?? 1}
+                    onChange={e =>
+                      onEditField(field.id, {
+                        image_config: {
+                          max_files: Number(e.target.value),
+                          max_size_mb: field.image_config?.max_size_mb ?? 5,
+                        },
+                      })
+                    }
+                  >
+                    <option value={1}>1 image</option>
+                    <option value={3}>3 images</option>
+                    <option value={5}>5 images</option>
+                  </select>
+                </div>
+                <div className="field-card__image-control">
+                  <label htmlFor={`max-size-${field.id}`}>Max file size</label>
+                  <select
+                    id={`max-size-${field.id}`}
+                    value={field.image_config?.max_size_mb ?? 5}
+                    onChange={e =>
+                      onEditField(field.id, {
+                        image_config: {
+                          max_files: field.image_config?.max_files ?? 1,
+                          max_size_mb: Number(e.target.value),
+                        },
+                      })
+                    }
+                  >
+                    <option value={2}>2 MB</option>
+                    <option value={5}>5 MB</option>
+                    <option value={10}>10 MB</option>
+                  </select>
+                </div>
+              </div>
+              <span className="field-card__date-hint">
+                Accepts JPEG, PNG, WebP, GIF, AVIF, and HEIC. Files count toward your storage quota.
+              </span>
+            </div>
+          )}
+
           {/* Footer: required toggle + duplicate + delete */}
           <div className="field-card__footer">
             <label className="field-card__toggle-row">
@@ -592,6 +656,12 @@ export default function FormBuilderPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+
+  const storageUsed = user?.storage_used_bytes ?? 0;
+  const storageLimit = user?.storage_limit_bytes ?? 100 * 1024 * 1024;
+  const storagePct = storageLimit > 0 ? Math.round((storageUsed / storageLimit) * 100) : 0;
+  const isStorageNearLimit = storagePct >= 85;
 
   const { data: form, isLoading, isError, refetch } = useForm(id!);
   const updateForm = useUpdateForm(id!);
@@ -834,6 +904,14 @@ export default function FormBuilderPage() {
             : type === 'date'
               ? { include_year: true, min_date: null, max_date: null }
               : undefined,
+        image_config:
+          template?.image_config !== undefined
+            ? template.image_config
+              ? { ...template.image_config }
+              : undefined
+            : type === 'image_upload'
+              ? { max_files: 1, max_size_mb: 5 }
+              : undefined,
       },
       {
         onSuccess: serverField => {
@@ -871,6 +949,7 @@ export default function FormBuilderPage() {
       options: field.options,
       allow_other: field.allow_other,
       date_config: field.date_config,
+      image_config: field.image_config,
     });
   };
 
@@ -1313,6 +1392,14 @@ export default function FormBuilderPage() {
             </div>
 
             <div className="form-builder-settings__body">
+              {isStorageNearLimit && (
+                <div className="form-builder-settings__quota-warn" role="status">
+                  <i className="fa-solid fa-hard-drive" aria-hidden="true" />
+                  <span>
+                    Storage is {storagePct}% full. Image uploads stop if your quota reaches 100%.
+                  </span>
+                </div>
+              )}
               {/* Logo */}
               <div className="form-builder-settings__section">
                 <span className="form-builder-settings__label">Logo</span>

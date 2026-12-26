@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import Button from '../ui/Button';
 import { formsApi } from '../../services/formsApi';
 import { formatHumanDate } from '../../utils/dateFormat';
+import { isUploadedImageList } from '../../utils/imageUpload';
 import type { DocxExportOptions } from '../../utils/docxExport';
 import type { Form, FormResponseItem } from '../../types/forms';
 import DocxResponseOrderModal from './DocxResponseOrderModal';
@@ -11,6 +12,9 @@ import './DocxExportModal.css';
 
 function formatCellValue(val: any, fieldType?: string): string {
   if (val === null || val === undefined || val === '') return '—';
+  if (fieldType === 'image_upload' && isUploadedImageList(val)) {
+    return val.map(img => img.filename).join(', ');
+  }
   if (Array.isArray(val)) {
     return val.length > 0 ? val.join(', ') : '—';
   }
@@ -152,6 +156,26 @@ export default function DocxExportModal({
   const [includeIndex, setIncludeIndex] = useState(true);
   const [includeTimestamp, setIncludeTimestamp] = useState(true);
   const [includeResponseId, setIncludeResponseId] = useState(false);
+  const [embedImages, setEmbedImages] = useState(false);
+  const hasImageFields = useMemo(
+    () => sortedFields.some(f => f.type === 'image_upload'),
+    [sortedFields]
+  );
+  const uniqueImageCount = useMemo(() => {
+    if (!hasImageFields) return 0;
+    const urls = new Set<string>();
+    const imgFieldIds = new Set(sortedFields.filter(f => f.type === 'image_upload').map(f => f.id));
+    for (const r of orderedResponses) {
+      for (const a of r.answers) {
+        if (imgFieldIds.has(a.field_id) && isUploadedImageList(a.value)) {
+          for (const img of a.value) {
+            if (img.url) urls.add(img.url);
+          }
+        }
+      }
+    }
+    return urls.size;
+  }, [hasImageFields, orderedResponses, sortedFields]);
   const [selectedFieldIds, setSelectedFieldIds] = useState<Set<string>>(() => {
     return new Set(sortedFields.map(f => f.id));
   });
@@ -300,6 +324,7 @@ export default function DocxExportModal({
         includeTimestamp,
         includeResponseId,
         selectedFieldIds: Array.from(selectedFieldIds),
+        embedImages,
       };
 
       // Dynamically load heavy docx + jszip bundle only when actually exporting
@@ -563,6 +588,23 @@ export default function DocxExportModal({
                   />
                   <span>Response ID (Short UUID)</span>
                 </label>
+                {hasImageFields && (
+                  <>
+                    <label className="docx-checkbox-row">
+                      <input
+                        type="checkbox"
+                        checked={embedImages}
+                        onChange={e => setEmbedImages(e.target.checked)}
+                      />
+                      <span>Embed image thumbnails in Word</span>
+                    </label>
+                    {embedImages && uniqueImageCount > 150 && (
+                      <p style={{ fontSize: 11, color: '#b45309', margin: '2px 0 0 24px', lineHeight: 1.35 }}>
+                        First 150 unique images will be embedded; remaining images export as clickable links.
+                      </p>
+                    )}
+                  </>
+                )}
               </div>
             </div>
 
@@ -781,11 +823,40 @@ export default function DocxExportModal({
                                   {format(new Date(res.submitted_at), 'yyyy-MM-dd HH:mm')}
                                 </td>
                               )}
-                              {activeFields.map(field => (
-                                <td key={field.id}>
-                                  {formatCellValue(ansMap.get(field.id), field.type)}
-                                </td>
-                              ))}
+                              {activeFields.map(field => {
+                                const rawCell = ansMap.get(field.id);
+                                return (
+                                  <td key={field.id}>
+                                    {field.type === 'image_upload' && isUploadedImageList(rawCell) ? (
+                                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+                                        {rawCell.slice(0, 3).map((img, i) =>
+                                          embedImages ? (
+                                            <img
+                                              key={img.media_id || i}
+                                              src={img.thumbnail_url || img.url}
+                                              alt={img.filename}
+                                              loading="lazy"
+                                              decoding="async"
+                                              width={28}
+                                              height={28}
+                                              style={{ width: 28, height: 28, objectFit: 'cover', borderRadius: 4, border: '1px solid #cbd5e1' }}
+                                            />
+                                          ) : (
+                                            <span key={img.media_id || i} style={{ color: '#4c3a94', textDecoration: 'underline', fontSize: '9.5px' }}>
+                                              {img.filename}
+                                            </span>
+                                          )
+                                        )}
+                                        {rawCell.length > 3 && (
+                                          <span style={{ fontSize: '9px', color: '#64748b' }}>+{rawCell.length - 3}</span>
+                                        )}
+                                      </div>
+                                    ) : (
+                                      formatCellValue(rawCell, field.type)
+                                    )}
+                                  </td>
+                                );
+                              })}
                             </tr>
                           );
                         })

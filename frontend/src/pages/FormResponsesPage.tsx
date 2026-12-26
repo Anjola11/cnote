@@ -8,6 +8,8 @@ import Button from '../components/ui/Button';
 import Modal from '../components/ui/Modal';
 import DatePicker from '../components/ui/DatePicker';
 import ResponseDetailDrawer from '../components/forms/ResponseDetailDrawer';
+import ImageLightbox, { type LightboxImageItem } from '../components/forms/ImageLightbox';
+import { isUploadedImageList } from '../utils/imageUpload';
 import {
   useForm,
   useFormResponsesPage,
@@ -342,6 +344,7 @@ export default function FormResponsesPage() {
   // Response select, detail drawer & delete states
   const [selectedResponseIds, setSelectedResponseIds] = useState<Set<string>>(new Set());
   const [activeResponseId, setActiveResponseId] = useState<string | null>(null);
+  const [lightboxState, setLightboxState] = useState<{ images: LightboxImageItem[]; index: number } | null>(null);
   const [singleDeleteId, setSingleDeleteId] = useState<string | null>(null);
   const [showBulkDeleteConfirm, setShowBulkDeleteConfirm] = useState(false);
 
@@ -573,6 +576,41 @@ export default function FormResponsesPage() {
   const renderDisplayValue = (field: FormField, value: any) => {
     if (value == null || value === '' || (Array.isArray(value) && value.length === 0)) {
       return <span className="responses-table__empty">—</span>;
+    }
+    if (field.type === 'image_upload' && isUploadedImageList(value)) {
+      const visible = value.slice(0, 3);
+      const extra = value.length - visible.length;
+      return (
+        <div className="responses-table__thumbs">
+          {visible.map((img, idx) => (
+            <button
+              key={img.media_id || `${img.url}-${idx}`}
+              type="button"
+              className="responses-table__thumb-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                setLightboxState({ images: value, index: idx });
+              }}
+              aria-label={`View image ${img.filename}`}
+              title={img.filename}
+            >
+              <img src={img.thumbnail_url || img.url} alt={img.filename} loading="lazy" decoding="async" width={32} height={32} />
+            </button>
+          ))}
+          {extra > 0 && (
+            <button
+              type="button"
+              className="responses-table__thumb-more"
+              onClick={(e) => {
+                e.stopPropagation();
+                setLightboxState({ images: value, index: 3 });
+              }}
+            >
+              +{extra}
+            </button>
+          )}
+        </div>
+      );
     }
     if (field.type === 'date') {
       return formatHumanDate(String(value));
@@ -830,15 +868,17 @@ export default function FormResponsesPage() {
                             className={`responses-table__cell ${hasWarning ? 'cell-warning' : ''} ${isEditing ? 'responses-table__cell--editing' : ''}`}
                             onDoubleClick={(e) => {
                               e.stopPropagation();
+                              if (field.type === 'image_upload') return;
                               setEditingCell({ responseId: resp.id, fieldId: field.id });
                             }}
                             onKeyDown={(e) => {
+                              if (field.type === 'image_upload') return;
                               if (e.key === 'Enter' && !isEditing && e.target === e.currentTarget) {
                                 e.preventDefault();
                                 setEditingCell({ responseId: resp.id, fieldId: field.id });
                               }
                             }}
-                            title="Double-click or press Enter to edit cell"
+                            title={field.type === 'image_upload' ? 'Click thumbnail to preview' : 'Double-click or press Enter to edit cell'}
                           >
                             {isEditing ? (
                               <div onClick={e => e.stopPropagation()}>
@@ -1020,6 +1060,7 @@ export default function FormResponsesPage() {
               latestSubmittedAt={latestSubmittedAt}
               isLoading={isSummaryLoading}
               onViewTable={() => setTab('table')}
+              onOpenImage={(images, index) => setLightboxState({ images, index })}
             />
           </Suspense>
         )}
@@ -1053,6 +1094,16 @@ export default function FormResponsesPage() {
         }}
         onDelete={(rid) => setSingleDeleteId(rid)}
         onSave={handleDrawerSave}
+        onOpenImage={(images, index) => setLightboxState({ images, index })}
+      />
+
+      <ImageLightbox
+        images={lightboxState?.images ?? []}
+        currentIndex={lightboxState?.index ?? 0}
+        onChangeIndex={(index) =>
+          setLightboxState(prev => (prev ? { ...prev, index } : null))
+        }
+        onClose={() => setLightboxState(null)}
       />
 
       {/* Floating Selection Bar */}

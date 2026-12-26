@@ -1,10 +1,12 @@
-import { useState, useLayoutEffect, useRef, useEffect } from 'react';
+import { useState, useLayoutEffect, useRef, useEffect, useCallback } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { formsApi, publicFormsApi } from '../services/formsApi';
-import type { AnswerIn, AnswerValue, FormField, PublicForm } from '../types/forms';
 import DatePicker from '../components/ui/DatePicker';
+import ImageUploadField from '../components/forms/ImageUploadField';
 import { formatHumanDate } from '../utils/dateFormat';
+import { isUploadedImageList } from '../utils/imageUpload';
+import type { AnswerIn, AnswerValue, FormField, PublicForm, UploadedFormImage } from '../types/forms';
 import { gsap } from 'gsap';
 import toast from 'react-hot-toast';
 import './PublicFormPage.css';
@@ -30,9 +32,12 @@ const COUNTRIES = [
 // ─── Field Renderers ──────────────────────────────────────────────────────────
 
 interface FieldProps {
+  formId?: string;
   field: FormField;
   value: AnswerValue;
   onChange: (val: AnswerValue) => void;
+  onInFlightChange?: (fieldId: string, count: number) => void;
+  isPreview?: boolean;
   error?: string;
   errorId?: string;
 }
@@ -117,7 +122,7 @@ function PhoneFieldRenderer({ field, value, onChange, error, errorId }: FieldPro
   );
 }
 
-function FieldRenderer({ field, value, onChange, error, errorId }: FieldProps) {
+function FieldRenderer({ formId, field, value, onChange, onInFlightChange, isPreview, error, errorId }: FieldProps) {
   const options = field.options || [];
 
   const getInitialOtherSingle = () => {
@@ -125,7 +130,9 @@ function FieldRenderer({ field, value, onChange, error, errorId }: FieldProps) {
     return field.allow_other && v !== '' && !options.includes(v) ? v : '';
   };
   const getInitialOtherMulti = () => {
-    const list = Array.isArray(value) ? value : [];
+    const list = Array.isArray(value)
+      ? value.filter((v): v is string => typeof v === 'string')
+      : [];
     return field.allow_other ? list.find(v => !options.includes(v)) || '' : '';
   };
 
@@ -149,7 +156,9 @@ function FieldRenderer({ field, value, onChange, error, errorId }: FieldProps) {
         setOtherText('');
       }
     } else if (field.type === 'multiple_choice_multi') {
-      const list = Array.isArray(value) ? value : [];
+      const list = Array.isArray(value)
+        ? value.filter((v): v is string => typeof v === 'string')
+        : [];
       const custom = field.allow_other ? list.find(v => !options.includes(v)) : undefined;
       if (custom) {
         setOtherChecked(true);
@@ -202,6 +211,20 @@ function FieldRenderer({ field, value, onChange, error, errorId }: FieldProps) {
           onChange={onChange}
           error={!!error}
           surface="light"
+        />
+      );
+
+    case 'image_upload':
+      return (
+        <ImageUploadField
+          formId={formId || ''}
+          field={field}
+          value={isUploadedImageList(value) ? value : []}
+          onChange={onChange}
+          onInFlightChange={onInFlightChange}
+          error={error}
+          errorId={errorId}
+          isPreview={isPreview}
         />
       );
 
@@ -424,9 +447,18 @@ export default function PublicFormPage() {
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [inFlightByField, setInFlightByField] = useState<Record<string, number>>({});
   const [submitted, setSubmitted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
+
+  const totalInFlightUploads = Object.values(inFlightByField).reduce((sum, n) => sum + n, 0);
+  const handleInFlightChange = useCallback((fieldId: string, count: number) => {
+    setInFlightByField(prev => {
+      if ((prev[fieldId] ?? 0) === count) return prev;
+      return { ...prev, [fieldId]: count };
+    });
+  }, []);
   const [submissionIdempotencyKey, setSubmissionIdempotencyKey] = useState(() =>
     crypto.randomUUID()
   );
@@ -628,6 +660,10 @@ export default function PublicFormPage() {
   };
 
   const handleNext = () => {
+    if (totalInFlightUploads > 0) {
+      toast('Please wait for images to finish uploading.');
+      return;
+    }
     if (!validatePage(currentPageFields)) return;
     setDirection('forward');
     setCurrentPage(safePageIdx + 1);
@@ -641,6 +677,10 @@ export default function PublicFormPage() {
   };
 
   const handleSubmit = async () => {
+    if (totalInFlightUploads > 0) {
+      toast('Please wait for images to finish uploading.');
+      return;
+    }
     if (!validatePage(currentPageFields)) return;
 
     if (form.is_preview) {
@@ -651,9 +691,19 @@ export default function PublicFormPage() {
     setSubmitting(true);
     setSubmitError('');
 
+    const fieldTypeMap = new Map(form.fields.map(f => [f.id, f.type]));
     const answersList: AnswerIn[] = Object.entries(answers)
       .filter(([, v]) => v != null && v !== '' && !(Array.isArray(v) && v.length === 0))
-      .map(([field_id, value]) => ({ field_id, value }));
+      .map(([field_id, value]) => {
+        if (fieldTypeMap.get(field_id) === 'image_upload' && Array.isArray(value)) {
+          const refs = (value as UploadedFormImage[]).map(item => ({
+            media_id: item.media_id,
+            claim_token: item.claim_token,
+          }));
+          return { field_id, value: refs };
+        }
+        return { field_id, value };
+      });
 
     try {
       await publicFormsApi.submitResponse(id!, answersList, submissionIdempotencyKey);
@@ -809,9 +859,12 @@ export default function PublicFormPage() {
                   {field.is_required && <span className="pf-required" aria-label="required"> *</span>}
                 </label>
                 <FieldRenderer
+                  formId={id}
                   field={field}
                   value={answers[field.id] ?? null}
                   onChange={val => updateAnswer(field.id, val)}
+                  onInFlightChange={handleInFlightChange}
+                  isPreview={form.is_preview}
                   error={errMsg}
                   errorId={errId}
                 />
@@ -838,13 +891,19 @@ export default function PublicFormPage() {
             </button>
           )}
           {isMultiPage && safePageIdx < totalPages - 1 ? (
-            <button type="submit" className="pf-nav__next">
-              Next <i className="fa-solid fa-arrow-right" />
+            <button type="submit" className="pf-nav__next" disabled={totalInFlightUploads > 0}>
+              {totalInFlightUploads > 0 ? (
+                <><i className="fa-solid fa-spinner fa-spin" /> Uploading images…</>
+              ) : (
+                <>Next <i className="fa-solid fa-arrow-right" /></>
+              )}
             </button>
           ) : (
-            <button type="submit" className="pf-nav__submit" disabled={submitting}>
+            <button type="submit" className="pf-nav__submit" disabled={submitting || totalInFlightUploads > 0}>
               {submitting ? (
                 <><i className="fa-solid fa-spinner fa-spin" /> Submitting…</>
+              ) : totalInFlightUploads > 0 ? (
+                <><i className="fa-solid fa-spinner fa-spin" /> Uploading images…</>
               ) : form.is_preview ? (
                 'Submit (Preview)'
               ) : (

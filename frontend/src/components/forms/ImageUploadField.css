@@ -1,0 +1,171 @@
+.pf-img-upload {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pf-img-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px 16px;
+  border: 1.5px dashed #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #334155;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.pf-img-dropzone:hover,
+.pf-img-dropzone:focus-visible {
+  outline: none;
+  border-color: #4c3a94;
+  background: #f5f3ff;
+}
+
+.pf-img-dropzone--dragging {
+  border-color: #4c3a94;
+  background: #ede9fe;
+}
+
+.pf-img-dropzone--preview {
+  cursor: default;
+  opacity: 0.78;
+}
+
+.pf-img-upload--error .pf-img-dropzone {
+  border-color: #dc2626;
+  background: #fef2f2;
+}
+
+.pf-img-dropzone__icon {
+  font-size: 24px;
+  color: #4c3a94;
+}
+
+.pf-img-dropzone__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.pf-img-dropzone__meta {
+  margin: 0;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.pf-img-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pf-img-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.pf-img-item--error {
+  border-color: #fca5a5;
+  background: #fef2f2;
+}
+
+.pf-img-item__thumb {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid #e2e8f0;
+  flex-shrink: 0;
+  background: #f1f5f9;
+}
+
+.pf-img-item__info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pf-img-item__name {
+  font-size: 13px;
+  font-weight: 500;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pf-img-item__size {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.pf-img-item__err-text {
+  font-size: 12px;
+  color: #b91c1c;
+}
+
+.pf-img-progress {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.pf-img-progress__fill {
+  height: 100%;
+  background: #4c3a94;
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+.pf-img-item__actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.pf-img-item__remove,
+.pf-img-item__retry {
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.pf-img-item__remove:hover:not(:disabled) {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+.pf-img-item__retry:hover:not(:disabled) {
+  background: #ede9fe;
+  color: #4c3a94;
+}
+
+.pf-img-item__remove:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
