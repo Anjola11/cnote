@@ -1,7 +1,8 @@
+from typing import Optional
 from uuid import UUID
 import re
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -62,25 +63,73 @@ async def create_form(
 @limiter.limit("60/minute", key_func=get_user_id_or_ip)
 async def list_forms(
     request: Request,
+    response: Response,
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    q: Optional[str] = Query(default=None, max_length=200),
+    status_filter: Optional[str] = Query(default=None, alias="status", pattern="^(all|draft|published|closed)$"),
+    sort: str = Query(default="updated_at", pattern="^(updated_at|created_at|title|responses)$"),
     user_id=Depends(get_verified_user_id),
     session: AsyncSession = Depends(get_session),
     form_services: FormServices = Depends(get_form_services),
 ):
-    forms = await form_services.list_forms(user_id=user_id, session=session, limit=limit, offset=offset)
+    forms, total = await form_services.list_forms(
+        user_id=user_id,
+        session=session,
+        limit=limit,
+        offset=offset,
+        q=q,
+        status_filter=None if status_filter == "all" else status_filter,
+        sort=sort,
+    )
+    response.headers["X-Total-Count"] = str(total)
     return success_response(message="Forms fetched successfully", data=forms)
+
+
+@forms_router.post("/{form_id}/duplicate", response_model=FormResponse_, status_code=status.HTTP_201_CREATED)
+@limiter.limit("30/minute", key_func=get_user_id_or_ip)
+async def duplicate_form(
+    request: Request,
+    form_id: UUID,
+    user_id=Depends(get_verified_user_id),
+    session: AsyncSession = Depends(get_session),
+    form_services: FormServices = Depends(get_form_services),
+):
+    form = await form_services.duplicate_form(form_id=form_id, user_id=user_id, session=session)
+    return success_response(message="Form duplicated", data=form)
+
+
+@forms_router.get("/{form_id}/preview", response_model=PublicFormResponse, status_code=status.HTTP_200_OK)
+@limiter.limit("60/minute", key_func=get_user_id_or_ip)
+async def preview_form(
+    request: Request,
+    response: Response,
+    form_id: UUID,
+    user_id=Depends(get_verified_user_id),
+    session: AsyncSession = Depends(get_session),
+    form_services: FormServices = Depends(get_form_services),
+):
+    form = await form_services.get_preview_form(form_id=form_id, user_id=user_id, session=session)
+    response.headers["Cache-Control"] = "no-store"
+    return success_response(message="Form preview fetched", data=form)
 
 
 @forms_router.get("/bin", response_model=DeletedFormsListResponse, status_code=status.HTTP_200_OK)
 @limiter.limit("60/minute", key_func=get_user_id_or_ip)
 async def list_deleted_forms(
     request: Request,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
     user_id=Depends(get_verified_user_id),
     session: AsyncSession = Depends(get_session),
     form_services: FormServices = Depends(get_form_services),
 ):
-    forms = await form_services.list_deleted_forms(user_id=user_id, session=session)
+    forms = await form_services.list_deleted_forms(
+        user_id=user_id,
+        session=session,
+        limit=limit,
+        offset=offset,
+    )
     return success_response(message="Deleted forms fetched successfully", data=forms)
 
 
@@ -176,7 +225,13 @@ async def reorder_fields(
     session: AsyncSession = Depends(get_session),
     form_services: FormServices = Depends(get_form_services),
 ):
-    form = await form_services.reorder_fields(form_id=form_id, user_id=user_id, field_ids=body.field_ids, session=session)
+    form = await form_services.reorder_fields(
+        form_id=form_id,
+        user_id=user_id,
+        field_ids=body.field_ids,
+        page_updates=body.page_updates,
+        session=session,
+    )
     return success_response(message="Fields reordered", data=form)
 
 
@@ -215,14 +270,26 @@ async def delete_field(
 @limiter.limit("60/minute", key_func=get_user_id_or_ip)
 async def list_responses(
     request: Request,
+    response: Response,
     form_id: UUID,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
+    q: Optional[str] = Query(default=None, max_length=200),
+    sort: str = Query(default="newest", pattern="^(newest|oldest)$"),
     user_id=Depends(get_verified_user_id),
     session: AsyncSession = Depends(get_session),
     form_services: FormServices = Depends(get_form_services),
 ):
-    responses = await form_services.list_responses(form_id=form_id, user_id=user_id, session=session, limit=limit, offset=offset)
+    responses, total = await form_services.list_responses(
+        form_id=form_id,
+        user_id=user_id,
+        session=session,
+        limit=limit,
+        offset=offset,
+        q=q,
+        sort=sort,
+    )
+    response.headers["X-Total-Count"] = str(total)
     return success_response(message="Responses fetched successfully", data=responses)
 
 
@@ -249,6 +316,8 @@ async def export_responses_csv(
     include_id: bool = Query(default=False, description="Include Response ID UUID column"),
     include_timestamp: bool = Query(default=True, description="Include Submitted At column"),
     filename: str = Query(default="", description="Optional custom filename without extension"),
+    sort: str = Query(default="oldest", pattern="^(newest|oldest)$"),
+    response_ids: str = Query(default="", description="Optional comma-separated response UUIDs to export"),
     user_id=Depends(get_verified_user_id),
     session: AsyncSession = Depends(get_session),
     form_services: FormServices = Depends(get_form_services),
@@ -258,17 +327,30 @@ async def export_responses_csv(
         try:
             field_ids_filter = [UUID(fid.strip()) for fid in fields.split(",") if fid.strip()]
         except ValueError:
-            from fastapi import HTTPException
             raise HTTPException(status_code=400, detail="Invalid field UUID in ?fields= param")
 
+    selected_response_ids = None
+    if response_ids:
+        raw_ids = [rid.strip() for rid in response_ids.split(",") if rid.strip()]
+        if len(raw_ids) > 500:
+            raise HTTPException(status_code=400, detail="Cannot export more than 500 selected response IDs at once")
+        try:
+            selected_response_ids = [UUID(rid) for rid in raw_ids]
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid response UUID in ?response_ids= param")
+
+    # Validate ownership & load fields BEFORE sending StreamingResponse 200 headers
+    form = await form_services._get_form_with_fields(form_id=form_id, user_id=user_id, session=session)
+
     csv_generator = form_services.export_responses_csv_generator(
-        form_id=form_id,
-        user_id=user_id,
+        form=form,
         session=session,
         field_ids_filter=field_ids_filter,
         include_index=include_index,
         include_id=include_id,
         include_timestamp=include_timestamp,
+        sort=sort,
+        response_ids=selected_response_ids,
     )
 
     clean_name = filename.strip() or f"form-{form_id}-responses"
@@ -321,6 +403,25 @@ async def bulk_delete_responses(
     return success_response(message="Responses deleted successfully", data=result)
 
 
+@forms_router.post("/{form_id}/responses/bulk-delete", response_model=BulkDeleteResponse_, status_code=status.HTTP_200_OK)
+@limiter.limit("60/minute", key_func=get_user_id_or_ip)
+async def bulk_delete_responses_post(
+    request: Request,
+    form_id: UUID,
+    body: BulkDeleteResponsesIn,
+    user_id=Depends(get_verified_user_id),
+    session: AsyncSession = Depends(get_session),
+    form_services: FormServices = Depends(get_form_services),
+):
+    result = await form_services.bulk_delete_responses(
+        form_id=form_id,
+        response_ids=body.response_ids,
+        user_id=user_id,
+        session=session,
+    )
+    return success_response(message="Responses deleted successfully", data=result)
+
+
 @forms_router.patch("/{form_id}/responses/{response_id}", response_model=EditResponseResponse, status_code=status.HTTP_200_OK)
 @limiter.limit("60/minute", key_func=get_user_id_or_ip)
 async def edit_response(
@@ -348,19 +449,21 @@ async def edit_response(
 # ──────────────────────────────────────────────────────────────────────────────
 
 @public_forms_router.get("/forms/{form_id}", response_model=PublicFormResponse, status_code=status.HTTP_200_OK)
-@limiter.limit("30/minute")
+@limiter.limit("60/minute")
 async def get_public_form(
     request: Request,
+    response: Response,
     form_id: UUID,
     session: AsyncSession = Depends(get_session),
     form_services: FormServices = Depends(get_form_services),
 ):
     form = await form_services.get_public_form(form_id=form_id, session=session)
+    response.headers["Cache-Control"] = "public, max-age=15, stale-while-revalidate=60"
     return success_response(message="Form fetched successfully", data=form)
 
 
 @public_forms_router.post("/forms/{form_id}/responses", response_model=SubmitResponseOut, status_code=status.HTTP_201_CREATED)
-@limiter.limit("10/minute")
+@limiter.limit("25/minute")
 async def submit_form_response(
     request: Request,
     form_id: UUID,

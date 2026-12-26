@@ -1,5 +1,9 @@
-import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useMemo } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { clear as clearIdb } from 'idb-keyval';
 import type { User } from '../types';
+import { authApi } from '../services/api';
+
 interface AuthContextType {
   user: User | null;
   isLoading: boolean;
@@ -18,9 +22,8 @@ const AuthContext = createContext<AuthContextType>({
   logout: () => {},
 });
 
-import { authApi } from '../services/api';
-
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -38,14 +41,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const login = useCallback(async (email: string, password: string) => {
+    queryClient.clear();
     const res = await authApi.login(email, password);
     setUser(res.data.data);
-  }, []);
+  }, [queryClient]);
 
   const signup = useCallback(async (email: string, password: string, confirmPassword: string) => {
+    queryClient.clear();
     const res = await authApi.signup(email, password, confirmPassword);
     setUser(res.data.data);
-  }, []);
+  }, [queryClient]);
 
   const logout = useCallback(async () => {
     try {
@@ -53,11 +58,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore
     }
+    queryClient.clear();
+    clearIdb().catch(() => {});
     setUser(null);
-  }, []);
+  }, [queryClient]);
+
+  const value = useMemo(
+    () => ({ user, isLoading, setUser, login, signup, logout }),
+    [user, isLoading, login, signup, logout]
+  );
 
   return (
-    <AuthContext.Provider value={{ user, isLoading, setUser, login, signup, logout }}>
+    <AuthContext.Provider value={value}>
       {children}
     </AuthContext.Provider>
   );

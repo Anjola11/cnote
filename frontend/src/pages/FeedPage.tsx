@@ -6,23 +6,42 @@ import Button from '../components/ui/Button';
 import Modal from '../components/ui/Modal';
 import NoteCard from '../components/feed/NoteCard';
 import CategoryFilter from '../components/feed/CategoryFilter';
-import { useNotes, useCreateNote, useDeleteNote } from '../hooks/useNotes';
+import { useInfiniteNotes, useCreateNote, useDeleteNote } from '../hooks/useNotes';
+import LoadMoreTrigger from '../components/ui/LoadMoreTrigger';
 import { CATEGORY_OPTIONS } from '../types';
-import type { Category } from '../types';
+import type { Category, NoteListItem } from '../types';
 import DesktopSidebar from '../components/layout/DesktopSidebar';
 import CategorySelectModal from '../components/ui/CategorySelectModal';
 import { useLoader } from '../context/LoaderContext';
 import './FeedPage.css';
 
-
-
 export default function FeedPage() {
   const [activeCategory, setActiveCategory] = useState<Category | null>(null);
-  const [search, setSearch] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [sort, setSort] = useState<'updated_at' | 'created_at' | 'title'>('updated_at');
   const [showDeleteModal, setShowDeleteModal] = useState<string | null>(null);
   const [showNewModal, setShowNewModal] = useState(false);
 
-  const { data: notes, isLoading } = useNotes(activeCategory || undefined);
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(searchInput.trim()), 300);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
+  const {
+    data: notesPages,
+    isLoading,
+    isError,
+    isFetching,
+    refetch,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
+  } = useInfiniteNotes(activeCategory || undefined, {
+    q: debouncedSearch,
+    sort,
+  });
+
   const createNote = useCreateNote();
   const deleteNote = useDeleteNote();
   const { setIsLoading } = useLoader();
@@ -30,29 +49,34 @@ export default function FeedPage() {
   const cardsRef = useRef<HTMLDivElement>(null);
   const fabRef = useRef<HTMLButtonElement>(null);
 
-  // Filter and sort by date descending
-  const filteredNotes = useMemo(() => {
-    if (!notes) return [];
-    let list = [...notes];
+  const notes = useMemo(() => {
+    if (!notesPages?.pages) return undefined;
+    const seen = new Set<string>();
+    const list: NoteListItem[] = [];
+    for (const page of notesPages.pages) {
+      for (const note of page.items) {
+        if (!seen.has(note.id)) {
+          seen.add(note.id);
+          list.push(note);
+        }
+      }
+    }
+    return list;
+  }, [notesPages]);
 
-    // Search filter
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      list = list.filter(note =>
-        note.title?.toLowerCase().includes(q) || note.content_text?.toLowerCase().includes(q)
-      );
+  const totalCount = notesPages?.pages[0]?.total ?? notes?.length ?? 0;
+
+  const groupedNotes = useMemo(() => {
+    const groups: { [label: string]: NoteListItem[] } = {};
+    if (!notes) return groups;
+
+    if (sort === 'title') {
+      return { 'A – Z': notes };
     }
 
-    // Sort by updated_at descending
-    return list.sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
-  }, [notes, search]);
-
-  // Group notes by date
-  const groupedNotes = useMemo(() => {
-    const groups: { [label: string]: typeof filteredNotes } = {};
-
-    filteredNotes.forEach(note => {
-      const date = parseISO(note.updated_at);
+    notes.forEach(note => {
+      const rawDate = sort === 'created_at' ? note.created_at : note.updated_at;
+      const date = parseISO(rawDate);
       const label = isToday(date)
         ? 'Today'
         : isYesterday(date)
@@ -64,45 +88,45 @@ export default function FeedPage() {
     });
 
     return groups;
-  }, [filteredNotes]);
+  }, [notes, sort]);
 
-  // GSAP card entrance
   useEffect(() => {
-    if (cardsRef.current && filteredNotes.length > 0) {
+    if (!cardsRef.current || isLoading) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const ctx = gsap.context(() => {
       gsap.fromTo(
-        cardsRef.current.children,
-        { opacity: 0, y: 24 },
-        { opacity: 1, y: 0, duration: 0.4, stagger: 0.06, ease: 'power2.out', delay: 0.1 }
+        cardsRef.current!.children,
+        { opacity: 0, y: 14 },
+        { opacity: 1, y: 0, duration: 0.28, stagger: 0.04, ease: 'power2.out' }
       );
-    }
-  }, [filteredNotes, activeCategory]);
+    }, cardsRef);
+    return () => ctx.revert();
+  }, [activeCategory, isLoading]);
 
-  // FAB entrance
   useEffect(() => {
-    if (fabRef.current) {
-      gsap.fromTo(fabRef.current,
-        { scale: 0 },
-        { scale: 1, duration: 0.4, ease: 'back.out(1.7)', delay: 0.5 }
-      );
-    }
+    if (!fabRef.current) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const tween = gsap.fromTo(
+      fabRef.current,
+      { opacity: 0, scale: 0.9 },
+      { opacity: 1, scale: 1, duration: 0.25, ease: 'power2.out', delay: 0.2 }
+    );
+    return () => { tween.kill(); };
   }, []);
 
   const categoryLabel = activeCategory
     ? CATEGORY_OPTIONS.find(c => c.value === activeCategory)?.title || 'Notes'
     : 'All Notes';
 
-  const countLabel = filteredNotes.length === 1 ? '1 note' : `${filteredNotes.length} notes`;
-
-
+  const countLabel = `${totalCount} ${totalCount === 1 ? 'note' : 'notes'}`;
 
   const handleDelete = () => {
-    if (showDeleteModal) {
-      const id = showDeleteModal;
-      setShowDeleteModal(null);
-      deleteNote.mutate(id);
-    }
+    if (!showDeleteModal) return;
+    const id = showDeleteModal;
+    setShowDeleteModal(null);
+    deleteNote.mutate(id);
   };
-  
+
   const handleCreateNote = async (category: Category) => {
     setShowNewModal(false);
     setIsLoading(true);
@@ -110,16 +134,12 @@ export default function FeedPage() {
       await createNote.mutateAsync(category);
     } catch {
       setIsLoading(false);
-      // toast is already handled by mutation if applicable, but let's be safe
-      // actually, useCreateNote doesn't have an onError toast yet.
     }
   };
-
 
   return (
     <div className="feed-page">
       <Navbar hideOnDesktop />
-
       <DesktopSidebar />
 
       <main className="feed-main">
@@ -128,15 +148,38 @@ export default function FeedPage() {
             <h1 className="feed-main__title">{categoryLabel}</h1>
             <span className="feed-main__count">{countLabel}</span>
           </div>
-          <div className="feed-main__search">
-            <i className="fa-solid fa-magnifying-glass feed-main__search-icon" />
-            <input
-              type="text"
-              className="feed-main__search-input"
-              placeholder="Search notes..."
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-            />
+          <div className="feed-main__controls">
+            <div className="feed-main__search">
+              <i className="fa-solid fa-magnifying-glass feed-main__search-icon" />
+              <input
+                type="search"
+                aria-label="Search notes"
+                className="feed-main__search-input"
+                placeholder="Search notes…"
+                value={searchInput}
+                onChange={e => setSearchInput(e.target.value)}
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  className="feed-main__search-clear"
+                  aria-label="Clear search"
+                  onClick={() => setSearchInput('')}
+                >
+                  <i className="fa-solid fa-xmark" />
+                </button>
+              )}
+            </div>
+            <select
+              className="feed-main__sort"
+              aria-label="Sort notes"
+              value={sort}
+              onChange={e => setSort(e.target.value as 'updated_at' | 'created_at' | 'title')}
+            >
+              <option value="updated_at">Last updated</option>
+              <option value="created_at">Newest created</option>
+              <option value="title">Title (A–Z)</option>
+            </select>
           </div>
         </div>
 
@@ -144,8 +187,18 @@ export default function FeedPage() {
           <CategoryFilter active={activeCategory} onChange={setActiveCategory} variant="chips" />
         </div>
 
-        {/* Loading skeleton */}
-        {isLoading && (
+        {isError && (
+          <div className="feed-empty">
+            <i className="fa-solid fa-circle-exclamation feed-empty__icon" />
+            <h2 className="feed-empty__title">Could not load notes</h2>
+            <p className="feed-empty__sub">Please check your connection and try again.</p>
+            <Button variant="secondary" icon="fa-solid fa-rotate-right" onClick={() => refetch()}>
+              Retry
+            </Button>
+          </div>
+        )}
+
+        {!isError && isLoading && !notes && (
           <div className="feed-grid">
             {[1, 2, 3, 4, 5, 6].map(i => (
               <div key={i} className="card feed-skeleton">
@@ -158,44 +211,63 @@ export default function FeedPage() {
           </div>
         )}
 
-        {!isLoading && filteredNotes.length > 0 && (
-          <div ref={cardsRef} className="feed-groups">
-            {Object.entries(groupedNotes).map(([label, group]) => (
-              <div key={label} className="feed-group">
-                <h3 className="feed-group__header">{label}</h3>
-                <div className="feed-grid">
-                  {group.map(note => (
-                    <NoteCard
-                      key={note.id}
-                      note={note}
-                      onDelete={(id) => setShowDeleteModal(id)}
-                    />
-                  ))}
+        {!isError && notes && notes.length > 0 && (
+          <>
+            <div
+              ref={cardsRef}
+              className={`feed-groups ${isFetching && !isFetchingNextPage ? 'feed-groups--fetching' : ''}`}
+            >
+              {Object.entries(groupedNotes).map(([label, group]) => (
+                <div key={label} className="feed-group">
+                  <h3 className="feed-group__header">{label}</h3>
+                  <div className="feed-grid">
+                    {group.map(note => (
+                      <NoteCard
+                        key={note.id}
+                        note={note}
+                        onDelete={(id) => setShowDeleteModal(id)}
+                      />
+                    ))}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+            <LoadMoreTrigger
+              hasNextPage={!!hasNextPage}
+              isFetchingNextPage={isFetchingNextPage}
+              onLoadMore={() => { fetchNextPage(); }}
+              label="Load more notes"
+            />
+          </>
         )}
 
-        {/* Empty state */}
-        {!isLoading && filteredNotes.length === 0 && (
+        {!isError && !isLoading && notes && notes.length === 0 && (
           <div className="feed-empty">
             <i className="fa-solid fa-book-open feed-empty__icon" />
-            <h2 className="feed-empty__title">Nothing here yet</h2>
+            <h2 className="feed-empty__title">
+              {debouncedSearch ? 'No matching notes' : 'Nothing here yet'}
+            </h2>
             <p className="feed-empty__sub">
-              {search ? 'No notes match your search.' : "Tap 'New Note' to start writing."}
+              {debouncedSearch
+                ? `No notes matched "${debouncedSearch}".`
+                : 'Start writing your first note.'}
             </p>
-            {!search && (
-              <p>Try creating your first note!</p>
+            {debouncedSearch ? (
+              <Button variant="secondary" onClick={() => setSearchInput('')}>
+                Clear search
+              </Button>
+            ) : (
+              <Button variant="primary" icon="fa-solid fa-plus" onClick={() => setShowNewModal(true)}>
+                New note
+              </Button>
             )}
           </div>
         )}
       </main>
-      
-      {/* Floating Action Button */}
-      <button 
+
+      <button
         ref={fabRef}
-        className="feed-fab" 
+        className="feed-fab"
         onClick={() => setShowNewModal(true)}
         title="New Note"
         aria-label="New Note"
@@ -203,38 +275,24 @@ export default function FeedPage() {
         <i className="fa-solid fa-plus" />
       </button>
 
-
-
-
-
-      {/* Delete Confirm Modal */}
       <Modal
         isOpen={!!showDeleteModal}
-        onClose={() => {
-          setShowDeleteModal(null);
-        }}
-        title="Delete note?"
+        onClose={() => setShowDeleteModal(null)}
+        title="Move note to bin?"
       >
         <p className="feed-page__delete-modal-text">
-          This cannot be undone. The note and all its content will be permanently deleted.
+          You can restore this note from the bin within 30 days.
         </p>
         <div className="feed-page__delete-modal-actions">
-          <Button
-            variant="ghost"
-            size="md"
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              (e.currentTarget as HTMLButtonElement).blur();
-              setShowDeleteModal(null);
-            }}
-          >
+          <Button variant="ghost" size="md" onClick={() => setShowDeleteModal(null)}>
             Cancel
           </Button>
-          <Button variant="danger" size="md" onClick={handleDelete} loading={deleteNote.isPending}>Delete</Button>
+          <Button variant="danger" size="md" onClick={handleDelete} loading={deleteNote.isPending}>
+            Move to bin
+          </Button>
         </div>
       </Modal>
-      
+
       <CategorySelectModal
         isOpen={showNewModal}
         onSelect={handleCreateNote}

@@ -8,12 +8,14 @@ from fastapi import HTTPException, status
 class PreferenceService:
     def _validate_preference_value(self, key: PreferenceKey, value: str):
         validator = PREFERENCE_VALUE_MAP.get(key)
-        # In Python, Enums have ._value2member_map_ which maps values to members
-        if validator and value not in validator._value2member_map_:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"Invalid value '{value}' for preference '{key}'"
-            )
+        if validator:
+            try:
+                validator(value)
+            except ValueError:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=f"Invalid value '{value}' for preference '{key}'"
+                )
 
     async def get_user_preferences(self, session: AsyncSession, user_id: uuid.UUID):
         statement = select(UserPreference).where(UserPreference.uid == user_id)
@@ -43,6 +45,16 @@ class PreferenceService:
             )
             session.add(preference)
         
-        await session.commit()
+        try:
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            preference = await self.get_preference(session, user_id, key)
+            if preference:
+                preference.value = value
+                preference.updated_at = utc_now()
+                await session.commit()
+            else:
+                raise
         await session.refresh(preference)
         return preference

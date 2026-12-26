@@ -1,7 +1,8 @@
 import { NodeViewWrapper } from '@tiptap/react';
 import type { NodeViewProps } from '@tiptap/react';
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { fileApi } from '../../services/api';
+import { fileApi, notesApi, getUserErrorMessage } from '../../services/api';
+import ConfirmModal from '../ui/ConfirmModal';
 import toast from 'react-hot-toast';
 import './ImageComponent.css';
 
@@ -9,56 +10,81 @@ import './ImageComponent.css';
 export const pendingImageFiles = new Map<string, File>();
 
 export default function ImageComponent({ node, updateAttributes, editor, deleteNode }: NodeViewProps) {
-  const { src, width, height, status, alt } = node.attrs;
+  const { src, width, height, status, alt, publicId } = node.attrs;
   const [isResizing, setIsResizing] = useState(false);
   const [currentWidth, setCurrentWidth] = useState(width);
   const [uploadStatus, setUploadStatus] = useState<'uploading' | 'error' | 'success'>(status);
+  const [progress, setProgress] = useState(0);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
-  const resizeRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  const resizeRef = useRef<{ startX: number; startWidth: number; pointerId: number } | null>(null);
+  const mountedRef = useRef(true);
 
-  // Handle optimistic upload
   useEffect(() => {
-    if (uploadStatus === 'uploading' && src.startsWith('blob:')) {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (src?.startsWith('blob:')) {
+        pendingImageFiles.delete(src);
+        URL.revokeObjectURL(src);
+      }
+    };
+  }, [src]);
+
+  useEffect(() => {
+    if (uploadStatus === 'uploading' && src?.startsWith('blob:')) {
       const file = pendingImageFiles.get(src);
       if (file) {
         performUpload(file);
       }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const getNoteId = () => window.location.pathname.match(/\/editor\/([^/]+)/)?.[1];
+
   const performUpload = async (file: File) => {
-    // Get noteId from editor storage or props if possible. 
-    // In our case, we can try to extract it from the URL or state if needed, 
-    // but a better way is to pass it via attributes if we can.
-    // For now, let's assume the editor has noteId in its storage or we can find it.
-    
-    // Fallback: search for noteId in the URL
-    const noteId = window.location.pathname.split('/').pop();
+    const noteId = getNoteId();
     if (!noteId) {
-      setUploadStatus('error');
+      if (mountedRef.current) setUploadStatus('error');
       return;
     }
 
     try {
-      const res = await fileApi.uploadNoteImage(noteId, file);
-      const permanentUrl = res.data.url;
-      
-      // Swap blob for permanent URL and update status
-      updateAttributes({
-        src: permanentUrl,
-        status: 'success'
+      setProgress(5);
+      const res = await fileApi.uploadNoteImage(noteId, file, (pct) => {
+        if (mountedRef.current) setProgress(pct);
       });
-      setUploadStatus('success');
-      pendingImageFiles.delete(src);
-    } catch (err) {
-      setUploadStatus('error');
-      updateAttributes({ status: 'error' });
+      const permanentUrl = res.data.url;
+      const uploadedPublicId = res.data.public_id || null;
+      const oldBlob = src;
+
+      pendingImageFiles.delete(oldBlob);
+      if (mountedRef.current) {
+        updateAttributes({
+          src: permanentUrl,
+          publicId: uploadedPublicId,
+          status: 'success',
+        });
+        setUploadStatus('success');
+        setProgress(100);
+      }
+      if (oldBlob?.startsWith('blob:')) {
+        URL.revokeObjectURL(oldBlob);
+      }
+    } catch (err: any) {
+      if (mountedRef.current) {
+        setUploadStatus('error');
+        updateAttributes({ status: 'error' });
+      }
+      toast.error(getUserErrorMessage(err, 'Image upload failed.'));
     }
   };
 
   const handleRetry = () => {
     const file = pendingImageFiles.get(src);
     if (file) {
+      setProgress(0);
       setUploadStatus('uploading');
       updateAttributes({ status: 'uploading' });
       performUpload(file);
@@ -67,87 +93,127 @@ export default function ImageComponent({ node, updateAttributes, editor, deleteN
     }
   };
 
-  /* ── Resizing Logic ── */
+  const handleConfirmDelete = () => {
+    setShowDeleteConfirm(false);
+    const noteId = getNoteId();
+    const idToRemove = publicId;
+    deleteNode();
+    if (noteId && idToRemove) {
+      notesApi.deleteMedia(noteId, idToRemove).catch(() => {});
+    }
+  };
 
-  const onMouseDown = useCallback((e: React.MouseEvent) => {
+  const handlePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
     setIsResizing(true);
-    
+
     const initialWidth = containerRef.current?.offsetWidth || 0;
     resizeRef.current = {
       startX: e.clientX,
       startWidth: initialWidth,
+      pointerId: e.pointerId,
     };
+  }, []);
 
-    document.addEventListener('mousemove', onMouseMove);
-    document.addEventListener('mouseup', onMouseUp);
-  }, [currentWidth]);
-
-  const onMouseMove = useCallback((e: MouseEvent) => {
-    if (!resizeRef.current) return;
-    
+  const handlePointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (!resizeRef.current || resizeRef.current.pointerId !== e.pointerId) return;
     const deltaX = e.clientX - resizeRef.current.startX;
     const newWidth = Math.max(100, resizeRef.current.startWidth + deltaX);
-    
-    // strictly local state update for performance
     setCurrentWidth(`${newWidth}px`);
   }, []);
 
-  const onMouseUp = useCallback(() => {
-    setIsResizing(false);
-    document.removeEventListener('mousemove', onMouseMove);
-    document.removeEventListener('mouseup', onMouseUp);
-    
-    // Persist to Tiptap state (metadata update) on mouse up
-    if (containerRef.current) {
+  const handlePointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!resizeRef.current || resizeRef.current.pointerId !== e.pointerId) return;
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      setIsResizing(false);
+      if (containerRef.current) {
         updateAttributes({
           width: `${containerRef.current.offsetWidth}px`,
         });
-    }
-    resizeRef.current = null;
-  }, [updateAttributes]);
+      }
+      resizeRef.current = null;
+    },
+    [updateAttributes]
+  );
 
   return (
     <NodeViewWrapper className="image-node-view">
-      <div 
+      <div
         ref={containerRef}
         className={`image-container ${isResizing ? 'image-container--resizing' : ''} ${uploadStatus === 'error' ? 'image-container--error' : ''}`}
         style={{ width: currentWidth, height: height }}
       >
-        <img src={src} alt={alt} className="image-node-view__img" />
-        
+        <img src={src} alt={alt || ''} className="image-node-view__img" />
+
         {uploadStatus === 'uploading' && (
-          <div className="image-node-view__loader">
+          <div className="image-node-view__loader" aria-live="polite">
             <i className="fa-solid fa-circle-notch fa-spin" />
+            <div
+              style={{
+                width: '64%',
+                maxWidth: 180,
+                height: 4,
+                borderRadius: 999,
+                background: 'rgba(255,255,255,0.28)',
+                overflow: 'hidden',
+                marginTop: 8,
+              }}
+            >
+              <div
+                style={{
+                  width: `${progress}%`,
+                  height: '100%',
+                  background: '#ffffff',
+                  transition: 'width 0.15s ease',
+                }}
+              />
+            </div>
           </div>
         )}
 
         {uploadStatus === 'error' && (
           <div className="image-node-view__error-overlay" onClick={handleRetry}>
             <i className="fa-solid fa-rotate-right" />
-            <span>Retry Upload</span>
+            <span>Retry upload</span>
           </div>
         )}
 
-        {/* Delete Button */}
         {editor.isEditable && (
-          <button 
-            className="image-node-view__delete-btn" 
-            onClick={() => deleteNode()}
-            title="Delete Image"
+          <button
+            className="image-node-view__delete-btn"
+            onClick={() => setShowDeleteConfirm(true)}
+            title="Delete image"
+            aria-label="Delete image"
+            type="button"
           >
             <i className="fa-solid fa-trash-can" />
           </button>
         )}
 
-        {/* Resize Handle */}
         {editor.isEditable && (
-          <div 
-            className="image-node-view__resize-handle" 
-            onMouseDown={onMouseDown}
+          <div
+            className="image-node-view__resize-handle"
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
           />
         )}
       </div>
+
+      <ConfirmModal
+        isOpen={showDeleteConfirm}
+        onClose={() => setShowDeleteConfirm(false)}
+        onConfirm={handleConfirmDelete}
+        title="Delete image?"
+        message="This removes the image from your note and frees up your storage quota."
+        confirmText="Delete"
+        type="danger"
+      />
     </NodeViewWrapper>
   );
 }

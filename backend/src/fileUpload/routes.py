@@ -64,24 +64,18 @@ async def upload_note_image(
 ):
     from uuid import UUID
     from fastapi import HTTPException
-    from sqlmodel import select
-    from src.notes.models import Note
-
     try:
         note_uuid = UUID(note_id)
     except ValueError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Note not found")
 
-    note_result = await session.exec(
-        select(Note).where(Note.id == note_uuid, Note.uid == current_user.uid, Note.deleted_at == None)
-    )
-    if not note_result.first():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Note not found")
-
-    upload_result = await file_upload_services.upload_note_image(
-        file=file,
-        user_id=current_user.uid,
+    from src.notes.services import NoteServices
+    upload_result = await NoteServices().upload_note_media(
         note_id=note_uuid,
+        user_id=current_user.uid,
+        file=file,
+        session=session,
+        file_upload_services=file_upload_services,
     )
 
     return success_response(

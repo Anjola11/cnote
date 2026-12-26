@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { gsap } from 'gsap';
 import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
@@ -9,11 +9,17 @@ import Button from '../components/ui/Button';
 import Logo from '../components/ui/Logo';
 import './LoginPage.css';
 
+function isSafeReturnTo(path: unknown): path is string {
+  return typeof path === 'string' && path.startsWith('/') && !path.startsWith('//') && path !== '/login';
+}
+
 export default function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const locationState = location.state as { email?: string; from?: unknown } | null;
 
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(locationState?.email || '');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -21,36 +27,53 @@ export default function LoginPage() {
   const brandRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const animations: gsap.core.Tween[] = [];
     if (formRef.current) {
-      gsap.fromTo(
-        formRef.current.children,
-        { opacity: 0, y: 16 },
-        { opacity: 1, y: 0, duration: 0.4, stagger: 0.07, delay: 0.15, ease: 'power2.out' }
+      animations.push(
+        gsap.from(formRef.current.children, {
+          opacity: 0,
+          y: 16,
+          duration: 0.4,
+          stagger: 0.07,
+          delay: 0.1,
+          ease: 'power2.out',
+          clearProps: 'opacity,transform',
+        })
       );
     }
     if (brandRef.current) {
-      gsap.fromTo(
-        brandRef.current.children,
-        { opacity: 0, y: 20 },
-        { opacity: 1, y: 0, duration: 0.5, stagger: 0.1, delay: 0.1, ease: 'power3.out' }
+      animations.push(
+        gsap.from(brandRef.current.children, {
+          opacity: 0,
+          y: 20,
+          duration: 0.5,
+          stagger: 0.1,
+          delay: 0.05,
+          ease: 'power3.out',
+          clearProps: 'opacity,transform',
+        })
       );
     }
+    return () => {
+      animations.forEach(tween => tween.kill());
+    };
   }, []);
-
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     try {
       await login(email, password);
-      navigate('/feed');
+      const returnTo = isSafeReturnTo(locationState?.from) ? locationState.from : '/feed';
+      navigate(returnTo, { replace: true });
     } catch (err: any) {
-      const raw = (err.response?.data?.message || err.response?.data?.detail || '');
+      const raw = err.response?.data?.message || err.response?.data?.detail || '';
       const lower = raw.toLowerCase();
       if (lower.includes('not verified') || lower.includes('verify your') || lower.includes('account not verified')) {
         const uidMatch = raw.match(/\[UID:([a-f0-9-]+)\]/i);
         const uid = uidMatch ? uidMatch[1] : null;
-        
+
         toast.error('Please verify your email to continue.');
         navigate('/verify', { state: { email, uid } });
       } else {
@@ -69,46 +92,47 @@ export default function LoginPage() {
       {/* Left brand panel (desktop only) */}
       <div className="login-page__brand" ref={brandRef}>
         <div className="login-page__brand-content">
-          <h1 className="login-page__brand-headline" style={{ opacity: 0 }}>
+          <h1 className="login-page__brand-headline">
             <em>"Words outlast everything."</em>
           </h1>
-          <div className="login-page__brand-features" style={{ opacity: 0 }}>
+          <div className="login-page__brand-features">
             <div className="login-page__brand-feature">
-              <i className="fa-solid fa-lock-open" />
+              <i className="fa-solid fa-lock-open" aria-hidden="true" />
               <span>Private and secure</span>
             </div>
             <div className="login-page__brand-feature">
-              <i className="fa-solid fa-bolt" />
+              <i className="fa-solid fa-bolt" aria-hidden="true" />
               <span>Instant autosave</span>
             </div>
             <div className="login-page__brand-feature">
-              <i className="fa-solid fa-palette" />
-              <span>Beautiful by default</span>
+              <i className="fa-solid fa-palette" aria-hidden="true" />
+              <span>Focused reading and writing</span>
             </div>
           </div>
         </div>
-        <i className="fa-solid fa-feather-pointed login-page__brand-deco" />
+        <i className="fa-solid fa-feather-pointed login-page__brand-deco" aria-hidden="true" />
       </div>
 
       {/* Right form panel */}
       <div className="login-page__form-panel">
         <div className="login-page__form-container" ref={formRef}>
-          <Link to="/" className="login-page__logo" style={{ opacity: 0 }}>
+          <Link to="/" className="login-page__logo">
             <Logo />
           </Link>
 
-          <h2 className="login-page__heading" style={{ opacity: 0 }}>Welcome back</h2>
-          <p className="login-page__sub" style={{ opacity: 0 }}>
-            Don't have an account?{' '}
-            <Link to="/signup" className="login-page__link">Sign up →</Link>
+          <h2 className="login-page__heading">Sign in to Cnote</h2>
+          <p className="login-page__sub">
+            Don&apos;t have an account?{' '}
+            <Link to="/signup" className="login-page__link">Sign up</Link>
           </p>
 
-          <form onSubmit={handleSubmit} style={{ opacity: 0 }}>
+          <form onSubmit={handleSubmit}>
             <div className="login-page__fields">
               <Input
                 label="Email address"
                 icon="fa-solid fa-envelope"
                 type="email"
+                autoComplete="email"
                 placeholder="you@example.com"
                 value={email}
                 onChange={e => setEmail(e.target.value)}
@@ -118,13 +142,16 @@ export default function LoginPage() {
                 label="Password"
                 icon="fa-solid fa-lock"
                 type="password"
+                autoComplete="current-password"
                 placeholder="Enter your password"
                 value={password}
                 onChange={e => setPassword(e.target.value)}
                 required
               />
               <div className="login-page__forgot">
-                <a href="#" className="login-page__link">Forgot password?</a>
+                <Link to="/forgot-password" state={{ email }} className="login-page__link">
+                  Forgot password?
+                </Link>
               </div>
 
               <Button

@@ -1,12 +1,42 @@
 import { useRef, useEffect, useCallback } from 'react';
 import type { SaveStatus } from '../types';
 import { usePatchNote } from './useNotes';
-import { set } from 'idb-keyval';
+import { set, del } from 'idb-keyval';
 import { useBlocker } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import api from '../services/api';
 
 const getHash = (obj: any) => JSON.stringify(obj);
+
+function hasPendingBlobImage(node: any): boolean {
+  if (!node || typeof node !== 'object') return false;
+  const stack: any[] = [node];
+  let visited = 0;
+  while (stack.length > 0 && visited < 50_000) {
+    const curr = stack.pop();
+    if (!curr || typeof curr !== 'object') continue;
+    visited += 1;
+    if (
+      curr.type === 'image' &&
+      typeof curr.attrs?.src === 'string' &&
+      curr.attrs.src.startsWith('blob:')
+    ) {
+      return true;
+    }
+    if (Array.isArray(curr.content)) {
+      for (const child of curr.content) {
+        if (child) stack.push(child);
+      }
+    }
+  }
+  return false;
+}
+
+export interface LocalNoteDraft {
+  content: object;
+  version: number;
+  updatedAt: number;
+}
 
 export function useAutoSave(
   noteId: string,
@@ -16,28 +46,56 @@ export function useAutoSave(
   currentVersion?: number
 ) {
   const { mutateAsync } = usePatchNote();
-  
+
   const lastSavedHash = useRef<string | null>(null);
   const failureCount = useRef(0);
   const isSaving = useRef(false);
   const queuedContent = useRef<object | null>(null);
   const serverVersion = useRef<number | undefined>(currentVersion);
   const isConflict = useRef(false);
-  
+  const isCancelled = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   useEffect(() => {
     if (currentVersion !== undefined) {
       serverVersion.current = currentVersion;
     }
   }, [currentVersion]);
-  
+
   const probeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const maxFlushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const processQueueRef = useRef<(() => void) | null>(null);
-  
+  const flushRef = useRef<(() => Promise<void>) | null>(null);
+
   const isFirstRender = useRef(true);
 
-  // Initialize hash on first real content load if we haven't yet
+  const clearAllTimers = useCallback(() => {
+    if (debounceTimer.current) { clearTimeout(debounceTimer.current); debounceTimer.current = null; }
+    if (maxFlushTimer.current) { clearTimeout(maxFlushTimer.current); maxFlushTimer.current = null; }
+    if (probeTimer.current) { clearTimeout(probeTimer.current); probeTimer.current = null; }
+    if (idleTimer.current) { clearTimeout(idleTimer.current); idleTimer.current = null; }
+    if (retryTimer.current) { clearTimeout(retryTimer.current); retryTimer.current = null; }
+  }, []);
+
+  const scheduleIdleReset = useCallback(() => {
+    if (idleTimer.current) clearTimeout(idleTimer.current);
+    idleTimer.current = setTimeout(() => {
+      if (mountedRef.current) {
+        setSaveStatus('idle');
+      }
+    }, 2000);
+  }, [setSaveStatus]);
+
   useEffect(() => {
     if (content && lastSavedHash.current === null) {
       lastSavedHash.current = getHash(content);
@@ -46,138 +104,173 @@ export function useAutoSave(
 
   const scheduleProbe = useCallback(() => {
     if (probeTimer.current) clearTimeout(probeTimer.current);
-    if (isConflict.current) return;
-    
-    // Exponential backoff: 5s, 15s, 30s max
-    const attempts = failureCount.current - 3; 
+    if (isConflict.current || isCancelled.current) return;
+
+    const attempts = failureCount.current - 3;
     let delay = 5000;
     if (attempts === 1) delay = 15000;
     if (attempts >= 2) delay = 30000;
 
     probeTimer.current = setTimeout(async () => {
       const contentToSave = queuedContent.current;
-      if (!contentToSave || isConflict.current) return;
-      
+      if (!contentToSave || isConflict.current || isCancelled.current) return;
+      if (hasPendingBlobImage(contentToSave)) {
+        scheduleProbe();
+        return;
+      }
+
       try {
-        const res = await mutateAsync({ id: noteId, data: { content: contentToSave, version: serverVersion.current } as any });
+        const res = await mutateAsync({
+          id: noteId,
+          data: { content: contentToSave, version: serverVersion.current } as any,
+        });
         serverVersion.current = res.version;
-        // Success!
         lastSavedHash.current = getHash(contentToSave);
         failureCount.current = 0;
         queuedContent.current = null;
-        setSaveStatus('saved');
-        setTimeout(() => setSaveStatus('idle'), 2000);
-        
+        del(`note-${noteId}`).catch(() => {});
+        if (mountedRef.current) {
+          setSaveStatus('saved');
+          scheduleIdleReset();
+        }
         isSaving.current = false;
-        // Start processing queue again if anything new arrived
         if (queuedContent.current && processQueueRef.current) {
-           processQueueRef.current();
+          processQueueRef.current();
         }
       } catch (err: any) {
         if (err.response?.status === 409) {
           isConflict.current = true;
-          setSaveStatus('circuit-open');
-          toast.error('This note was edited elsewhere — please reload to see the latest version.', { id: 'conflict', duration: 10000 });
+          if (mountedRef.current) setSaveStatus('conflict');
+          toast.error('This note was edited elsewhere — please reload to see the latest version.', {
+            id: 'conflict',
+            duration: 10000,
+          });
           return;
         }
         failureCount.current += 1;
         scheduleProbe();
       }
     }, delay);
-  }, [noteId, mutateAsync, setSaveStatus]);
+  }, [noteId, mutateAsync, setSaveStatus, scheduleIdleReset]);
 
   const processQueue = useCallback(async () => {
-    if (isSaving.current || !queuedContent.current || failureCount.current >= 3 || isConflict.current) return;
+    if (
+      isSaving.current ||
+      !queuedContent.current ||
+      failureCount.current >= 3 ||
+      isConflict.current ||
+      isCancelled.current
+    ) {
+      return;
+    }
 
     const contentToSave = queuedContent.current;
+    // Wait until optimistic blob: image uploads resolve to permanent URLs
+    if (hasPendingBlobImage(contentToSave)) {
+      if (mountedRef.current) setSaveStatus('saved-locally');
+      return;
+    }
+
     const contentHash = getHash(contentToSave);
-    
-    // Deduplication check
     if (contentHash === lastSavedHash.current) {
       queuedContent.current = null;
-      setSaveStatus('saved');
-      setTimeout(() => setSaveStatus('idle'), 2000);
+      del(`note-${noteId}`).catch(() => {});
+      if (mountedRef.current) {
+        setSaveStatus('saved');
+        scheduleIdleReset();
+      }
       return;
     }
 
     isSaving.current = true;
-    setSaveStatus(failureCount.current > 0 ? 'degraded' : 'saving');
+    if (mountedRef.current) {
+      setSaveStatus(failureCount.current > 0 ? 'degraded' : 'saving');
+    }
 
     try {
-      const res = await mutateAsync({ id: noteId, data: { content: contentToSave, version: serverVersion.current } as any });
+      const res = await mutateAsync({
+        id: noteId,
+        data: { content: contentToSave, version: serverVersion.current } as any,
+      });
       serverVersion.current = res.version;
       lastSavedHash.current = contentHash;
       failureCount.current = 0;
-      // Note: we don't clear queuedContent.current here until *after* the save succeeds,
-      // in case the user typed while we were waiting (the effect updates the ref).
-      // If the hash still matches, they didn't type anything new.
-      if (getHash(queuedContent.current) === contentHash) {
+
+      if (queuedContent.current && getHash(queuedContent.current) === contentHash) {
         queuedContent.current = null;
+        del(`note-${noteId}`).catch(() => {});
       }
-      setSaveStatus('saved');
-      setTimeout(() => setSaveStatus('idle'), 2000);
+      if (mountedRef.current) {
+        setSaveStatus('saved');
+        scheduleIdleReset();
+      }
     } catch (err: any) {
       if (err.response?.status === 409) {
         isConflict.current = true;
-        setSaveStatus('circuit-open');
-        toast.error('This note was edited elsewhere — please reload to see the latest version.', { id: 'conflict', duration: 10000 });
+        if (mountedRef.current) setSaveStatus('conflict');
+        toast.error('This note was edited elsewhere — please reload to see the latest version.', {
+          id: 'conflict',
+          duration: 10000,
+        });
         return;
       }
-      // Put the content back in queue if it wasn't overwritten by user typing
+
       if (!queuedContent.current) {
         queuedContent.current = contentToSave;
       }
-      
+
       failureCount.current += 1;
-      
+
       if (failureCount.current >= 3) {
-        setSaveStatus('circuit-open');
+        if (mountedRef.current) setSaveStatus('circuit-open');
         scheduleProbe();
       } else {
-        setSaveStatus('degraded');
-        setTimeout(() => {
+        if (mountedRef.current) setSaveStatus('degraded');
+        if (retryTimer.current) clearTimeout(retryTimer.current);
+        retryTimer.current = setTimeout(() => {
           isSaving.current = false;
           if (processQueueRef.current) processQueueRef.current();
         }, 2000);
-        return; // Early return to maintain lock during short retry
+        return;
       }
     }
-    
+
     isSaving.current = false;
     if (queuedContent.current) {
       processQueue();
     }
-  }, [noteId, mutateAsync, setSaveStatus, scheduleProbe]);
+  }, [noteId, mutateAsync, setSaveStatus, scheduleProbe, scheduleIdleReset]);
 
   useEffect(() => {
     processQueueRef.current = processQueue;
   }, [processQueue]);
 
-  // Main local-save and HTTP debounce effect
   useEffect(() => {
     if (isFirstRender.current) {
       isFirstRender.current = false;
       return;
     }
 
-    if (!content || !enabled || isConflict.current) return;
-
-    // Fast deduplication check before queuing
+    if (!content || !enabled || isConflict.current || isCancelled.current) return;
     if (getHash(content) === lastSavedHash.current) return;
 
     queuedContent.current = content;
 
-    // 1. Instant local write-ahead buffer
-    set(`note-${noteId}`, content).then(() => {
-      // Show saved-locally if we haven't already hit failure states or aren't actively spinning
-      if (failureCount.current < 3 && !isSaving.current && !isConflict.current) {
-        setSaveStatus('saved-locally');
-      }
-    }).catch(err => console.error('IndexedDB save failed:', err));
+    const draft: LocalNoteDraft = {
+      content,
+      version: serverVersion.current ?? 0,
+      updatedAt: Date.now(),
+    };
+    set(`note-${noteId}`, draft)
+      .then(() => {
+        if (mountedRef.current && failureCount.current < 3 && !isSaving.current && !isConflict.current) {
+          setSaveStatus('saved-locally');
+        }
+      })
+      .catch(err => console.error('IndexedDB save failed:', err));
 
     if (debounceTimer.current) clearTimeout(debounceTimer.current);
-    
-    // 10s max flush interval
+
     if (!maxFlushTimer.current) {
       maxFlushTimer.current = setTimeout(() => {
         maxFlushTimer.current = null;
@@ -186,7 +279,6 @@ export function useAutoSave(
       }, 10000);
     }
 
-    // 2s debounce
     debounceTimer.current = setTimeout(() => {
       if (maxFlushTimer.current) {
         clearTimeout(maxFlushTimer.current);
@@ -201,40 +293,81 @@ export function useAutoSave(
   }, [content, enabled, setSaveStatus, noteId]);
 
   const flush = useCallback(async () => {
-    if (!queuedContent.current || isConflict.current) return;
+    if (!queuedContent.current || isConflict.current || isCancelled.current) return;
     const contentToSave = queuedContent.current;
+    if (hasPendingBlobImage(contentToSave)) return;
 
     if (debounceTimer.current) clearTimeout(debounceTimer.current);
-    if (maxFlushTimer.current) clearTimeout(maxFlushTimer.current);
+    if (maxFlushTimer.current) {
+      clearTimeout(maxFlushTimer.current);
+      maxFlushTimer.current = null;
+    }
 
     isSaving.current = true;
-    setSaveStatus('saving');
+    if (mountedRef.current) setSaveStatus('saving');
     try {
-      const res = await mutateAsync({ id: noteId, data: { content: contentToSave, version: serverVersion.current } as any });
+      const res = await mutateAsync({
+        id: noteId,
+        data: { content: contentToSave, version: serverVersion.current } as any,
+      });
       serverVersion.current = res.version;
       lastSavedHash.current = getHash(contentToSave);
       queuedContent.current = null;
-      setSaveStatus('saved');
-      setTimeout(() => setSaveStatus('idle'), 2000);
+      del(`note-${noteId}`).catch(() => {});
+      if (mountedRef.current) {
+        setSaveStatus('saved');
+        scheduleIdleReset();
+      }
     } catch (err: any) {
       if (err.response?.status === 409) {
         isConflict.current = true;
-        setSaveStatus('circuit-open');
-        toast.error('This note was edited elsewhere — please reload to see the latest version.', { id: 'conflict', duration: 10000 });
+        if (mountedRef.current) setSaveStatus('conflict');
+        toast.error('This note was edited elsewhere — please reload to see the latest version.', {
+          id: 'conflict',
+          duration: 10000,
+        });
         throw err;
       }
-      setSaveStatus('degraded');
+      if (mountedRef.current) setSaveStatus('degraded');
       throw err;
     } finally {
       isSaving.current = false;
     }
-  }, [noteId, mutateAsync, setSaveStatus]);
+  }, [noteId, mutateAsync, setSaveStatus, scheduleIdleReset]);
 
-  // Block in-app navigation if we have unsaved content
+  const retry = useCallback(() => {
+    if (isConflict.current || isCancelled.current) return;
+    failureCount.current = 0;
+    isSaving.current = false;
+    if (probeTimer.current) {
+      clearTimeout(probeTimer.current);
+      probeTimer.current = null;
+    }
+    processQueueRef.current?.();
+  }, []);
+
+  const cancelPending = useCallback(() => {
+    isCancelled.current = true;
+    queuedContent.current = null;
+    clearAllTimers();
+    del(`note-${noteId}`).catch(() => {});
+  }, [clearAllTimers, noteId]);
+
+  useEffect(() => {
+    flushRef.current = flush;
+  }, [flush]);
+
   const blocker = useBlocker(
     useCallback(
       ({ nextLocation, currentLocation }) => {
-        return enabled && queuedContent.current !== null && !isConflict.current && nextLocation.pathname !== currentLocation.pathname;
+        return (
+          enabled &&
+          !isCancelled.current &&
+          queuedContent.current !== null &&
+          !hasPendingBlobImage(queuedContent.current) &&
+          !isConflict.current &&
+          nextLocation.pathname !== currentLocation.pathname
+        );
       },
       [enabled]
     )
@@ -245,7 +378,7 @@ export function useAutoSave(
       const toastId = toast.loading('Saving changes before leaving...');
       flush()
         .then(() => {
-          toast.success('Changes saved successfully', { id: toastId });
+          toast.success('Changes saved', { id: toastId });
           blocker.proceed?.();
         })
         .catch(err => {
@@ -257,51 +390,61 @@ export function useAutoSave(
     }
   }, [blocker.state, flush]);
 
-  // Handle navigation away and tab closures
   useEffect(() => {
-    const handleExit = (e?: BeforeUnloadEvent) => {
-      if (!queuedContent.current) return;
+    const sendExitBeacon = (e?: BeforeUnloadEvent) => {
+      if (!queuedContent.current || isConflict.current || isCancelled.current) return;
+      if (hasPendingBlobImage(queuedContent.current)) return;
 
-      const blob = new Blob([JSON.stringify({ content: queuedContent.current, version: serverVersion.current })], { 
-        type: 'application/json' 
-      });
-      
+      const blob = new Blob(
+        [JSON.stringify({ content: queuedContent.current, version: serverVersion.current })],
+        { type: 'application/json' }
+      );
       const beaconUrl = `${api.defaults.baseURL}/notes/${noteId}/beacon`;
       const success = navigator.sendBeacon(beaconUrl, blob);
-      
-      if (success) {
-        queuedContent.current = null; // Mark as handled
-      } else if (e) {
+      // Keep the versioned IDB draft intact on unload; next load compares version & content safely
+      if (!success && e) {
         e.preventDefault();
-        e.returnValue = ''; 
+        e.returnValue = '';
       }
     };
 
     const handleVisibilityChange = () => {
-      if (document.hidden) handleExit();
+      if (document.hidden && queuedContent.current && !isConflict.current && !isCancelled.current && !isSaving.current) {
+        flushRef.current?.().catch(() => {});
+      }
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('beforeunload', handleExit);
+    window.addEventListener('beforeunload', sendExitBeacon);
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('beforeunload', handleExit);
+      window.removeEventListener('beforeunload', sendExitBeacon);
     };
   }, [noteId]);
 
-  // Cleanup on unmount
   useEffect(() => {
     return () => {
-      if (queuedContent.current) {
+      if (
+        queuedContent.current &&
+        !isConflict.current &&
+        !isCancelled.current &&
+        !hasPendingBlobImage(queuedContent.current)
+      ) {
         const contentToSave = queuedContent.current;
-        mutateAsync({ id: noteId, data: { content: contentToSave } as any }).catch(err => {
-          console.error("Failed to flush autosave on unmount:", err);
-        });
+        const versionToSave = serverVersion.current;
+        mutateAsync({
+          id: noteId,
+          data: { content: contentToSave, version: versionToSave } as any,
+        })
+          .then(() => del(`note-${noteId}`).catch(() => {}))
+          .catch(err => {
+            console.error('Failed to flush autosave on unmount:', err);
+          });
       }
-      if (debounceTimer.current) clearTimeout(debounceTimer.current);
-      if (maxFlushTimer.current) clearTimeout(maxFlushTimer.current);
-      if (probeTimer.current) clearTimeout(probeTimer.current);
+      clearAllTimers();
     };
-  }, [noteId, mutateAsync]);
+  }, [noteId, mutateAsync, clearAllTimers]);
+
+  return { flush, retry, cancelPending };
 }

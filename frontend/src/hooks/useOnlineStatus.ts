@@ -1,12 +1,24 @@
 import { useState, useEffect } from 'react';
+import api from '../services/api';
 
-async function hasRealInternet(): Promise<boolean> {
+function getHealthUrl(): string {
+  const base = api.defaults.baseURL || '/api/v1';
+  if (base.startsWith('http://') || base.startsWith('https://')) {
+    try {
+      return `${new URL(base).origin}/`;
+    } catch {
+      return '/';
+    }
+  }
+  return '/';
+}
+
+async function hasApiConnectivity(): Promise<boolean> {
   try {
-    await fetch('https://www.gstatic.com/generate_204', {
-      method: 'HEAD',
-      mode: 'no-cors',
+    await fetch(getHealthUrl(), {
+      method: 'GET',
       cache: 'no-store',
-      signal: AbortSignal.timeout(3000)
+      signal: AbortSignal.timeout(4000),
     });
     return true;
   } catch {
@@ -15,9 +27,8 @@ async function hasRealInternet(): Promise<boolean> {
 }
 
 /**
- * Monitors the browser's online/offline state reactively,
- * including connection quality and real internet access ping.
- * Returns `true` when online and verified, `false` otherwise.
+ * Monitors browser online/offline state and verifies connectivity against Cnote's own API
+ * instead of third-party origins like gstatic.com.
  */
 export function useOnlineStatus(): boolean {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
@@ -27,43 +38,48 @@ export function useOnlineStatus(): boolean {
     let isMounted = true;
 
     const verify = async () => {
+      if (document.hidden) return;
       if (navigator.onLine) {
-        const real = await hasRealInternet();
-        if (isMounted) setIsVerified(real);
-      } else {
-        if (isMounted) setIsVerified(false);
+        const reachable = await hasApiConnectivity();
+        if (isMounted) setIsVerified(reachable);
+      } else if (isMounted) {
+        setIsVerified(false);
       }
     };
 
-    // Initial verification
     verify();
 
-    // Periodic verification every 15 seconds to catch silent WAN drops
-    const interval = setInterval(verify, 15000);
+    // Check every 60s when tab is visible instead of hammering every 15s
+    const interval = setInterval(verify, 60000);
 
-    // Layer 1: instant OS-level detection
     const handleOffline = () => {
       setIsOnline(false);
       setIsVerified(false);
     };
-    
+
     const handleOnline = () => {
       setIsOnline(true);
       verify();
     };
 
+    const handleVisibility = () => {
+      if (!document.hidden && navigator.onLine) {
+        verify();
+      }
+    };
+
     window.addEventListener('offline', handleOffline);
     window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisibility);
 
-    // Layer 2: connection quality degradation
     const conn = (navigator as any).connection;
     const handleConnChange = () => {
       if (conn?.effectiveType === 'slow-2g') {
-        setIsVerified(false);
-      } else {
-        if (navigator.onLine) {
-          hasRealInternet().then(setIsVerified);
-        }
+        if (isMounted) setIsVerified(false);
+      } else if (navigator.onLine) {
+        hasApiConnectivity().then((ok) => {
+          if (isMounted) setIsVerified(ok);
+        });
       }
     };
     conn?.addEventListener('change', handleConnChange);
@@ -73,6 +89,7 @@ export function useOnlineStatus(): boolean {
       clearInterval(interval);
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisibility);
       conn?.removeEventListener('change', handleConnChange);
     };
   }, []);

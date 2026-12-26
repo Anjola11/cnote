@@ -98,6 +98,10 @@ class NoteTitleUpdateBody(BaseModel):
     title: str | None = None
 
 
+class NoteCategoryUpdateBody(BaseModel):
+    category: NoteCategory
+
+
 class NoteContentUpdateBody(BaseModel):
     content: dict
     version: int | None = None
@@ -139,6 +143,7 @@ class NoteShareResponse(BaseModel):
 class PublicNoteOut(BaseModel):
     title: str | None = None
     content: dict
+    content_text: str = ""
     category: NoteCategory
     created_at: datetime
     word_count: int

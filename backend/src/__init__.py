@@ -2,12 +2,19 @@ from fastapi import APIRouter, FastAPI, HTTPException, status, Request
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from contextlib import asynccontextmanager
-from src.config import Config
-from fastapi.middleware.cors import CORSMiddleware
-from src.utils.logger import logger
-from src.db.main import init_db
-from src.db.redis import redis_client, check_redis_connection
+import asyncio
+import secrets
+from email.utils import parsedate_to_datetime
+from datetime import datetime, timezone
 
+from fastapi.middleware.cors import CORSMiddleware
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
+
+from src.config import Config
+from src.utils.logger import logger
+from src.db.main import init_db, engine
+from src.db.redis import redis_client, check_redis_connection
 from src.auth.routes import auth_router
 from src.fileUpload.routes import file_router
 from src.limiter import limiter
@@ -15,23 +22,33 @@ from src.notes.routes import notes_router, public_notes_router
 from src.forms.routes import forms_router, public_forms_router
 from src.preferences.routes import preferences_router
 from src.seo.routes import seo_router
-from slowapi.errors import RateLimitExceeded
-from email.utils import parsedate_to_datetime
-from datetime import datetime, timezone
-from slowapi.middleware import SlowAPIMiddleware
+from src.notes.tasks import purge_deleted_notes_loop
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await init_db()
+    if not getattr(Config, "IS_PRODUCTION", False):
+        await init_db()
     logger.info("server starting")
     await check_redis_connection()
+    purge_task = asyncio.create_task(purge_deleted_notes_loop())
+    app.state.purge_task = purge_task
     yield
+
+    logger.info("Shutting down background purge task")
+    purge_task.cancel()
+    try:
+        await purge_task
+    except asyncio.CancelledError:
+        pass
 
     logger.info("Closing Redis Connection")
     if redis_client:
-        await redis_client.close()
+        await redis_client.aclose()
+    logger.info("Disposing DB engine")
+    await engine.dispose()
     logger.info("Server Closed")
+
 
 is_prod = getattr(Config, "IS_PRODUCTION", False)
 
@@ -45,39 +62,58 @@ app = FastAPI(
 )
 
 app.add_middleware(SlowAPIMiddleware)
-
 app.state.limiter = limiter
 
 origins = Config.ALLOWED_ORIGINS
+allowed_origins_set = {o.rstrip("/") for o in origins}
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["Content-Disposition"],
-)
 
 @app.middleware("http")
 async def csrf_middleware(request: Request, call_next):
     if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
         if request.cookies.get("access_token"):
-            csrf_cookie = request.cookies.get("csrf_token")
-            csrf_header = request.headers.get("X-CSRF-Token")
-            
-            if not csrf_cookie or csrf_cookie != csrf_header:
-                logger.warning(f"CSRF verification failed: cookie={csrf_cookie}, header={csrf_header}")
+            if request.url.path.endswith("/beacon"):
+                origin = (request.headers.get("origin") or "").rstrip("/")
+                if origin and origin not in allowed_origins_set:
+                    logger.warning("Beacon CSRF origin rejected")
+                    if Config.ENFORCE_CSRF:
+                        return JSONResponse(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            content={
+                                "success": False,
+                                "message": "CSRF origin verification failed",
+                                "data": None,
+                            },
+                        )
+                return await call_next(request)
+
+            csrf_cookie = request.cookies.get("csrf_token") or ""
+            csrf_header = request.headers.get("X-CSRF-Token") or ""
+
+            if not csrf_cookie or not csrf_header or not secrets.compare_digest(csrf_cookie, csrf_header):
+                logger.warning(f"CSRF verification failed for path={request.url.path}")
                 if Config.ENFORCE_CSRF:
                     return JSONResponse(
                         status_code=status.HTTP_403_FORBIDDEN,
                         content={
                             "success": False,
                             "message": "CSRF token verification failed",
-                            "data": None
-                        }
+                            "data": None,
+                        },
                     )
     return await call_next(request)
+
+
+# Register CORSMiddleware LAST so it wraps csrf_middleware and rate-limiter responses
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["Content-Disposition", "X-Total-Count"],
+)
+
 
 @app.get("/")
 def root_health_check():
@@ -88,6 +124,7 @@ def root_health_check():
 async def custom_http_exception_handler(request: Request, exc: HTTPException):
     return JSONResponse(
         status_code=exc.status_code,
+        headers=exc.headers,
         content={
             "success": False,
             "message": exc.detail,

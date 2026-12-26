@@ -40,13 +40,14 @@ ALLOWED_MIME_TYPES = {
 class FileUploadServices:
 
     async def get_file_size(self, file: UploadFile) -> int:
-        #
-        try:
-            await asyncio.to_thread(file.file.seek, 0, 2)
-            size = await asyncio.to_thread(file.file.tell)
-        finally:
-            await asyncio.to_thread(file.file.seek, 0)
-        return size
+        def _measure() -> int:
+            try:
+                file.file.seek(0, 2)
+                return file.file.tell()
+            finally:
+                file.file.seek(0)
+
+        return await asyncio.to_thread(_measure)
 
     async def validate_file(self, file: UploadFile, image_category: ImageCategory) -> int:
         max_upload_bytes = (
@@ -58,8 +59,9 @@ class FileUploadServices:
         # Read a header chunk and reset 
         header_data = await file.read(2048)
         await file.seek(0)
-        
-        result = _magika.identify_bytes(header_data)
+
+        # Offload synchronous ONNX inference off the event loop
+        result = await asyncio.to_thread(_magika.identify_bytes, header_data)
         real_mime = result.output.mime_type
         
         # Fallback for valid images that Magika might miss (e.g. strict confidence modes)
@@ -93,52 +95,59 @@ class FileUploadServices:
 
         file_path = f"CNOTE/AVATARS/{user_id}"
 
+        # Upload new avatar FIRST so a failed upload never destroys the existing avatar
+        try:
+            response = await asyncio.to_thread(
+                upload,
+                file.file,
+                folder=file_path,
+                timeout=30,
+            )
+        except Exception as e:
+            logger.error(f"Warning: Failed to upload new avatar: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Image upload failed",
+            )
 
-        #cleanup logic
         if old_avatar_id:
             try:
                 await asyncio.to_thread(
                     destroy,
-                    old_avatar_id
+                    old_avatar_id,
+                    timeout=30,
                 )
             except Exception as e:
-                logger.error(f"Warning: Failed to delete old image: {e}")
-                raise HTTPException(
-                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    detail=f"image delete failed:"
-                )
-        try:
-            response = await asyncio.to_thread(
-                upload,
-                file.file,
-                folder=file_path,
-            )
-            return {
-                "public_id": response["public_id"],
-                "url": response.get("secure_url"),
-            }
-        except Exception as e:
-            logger.error(f"Warning: Failed to upload new image: {e}")
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"image upload failed:"
-            )
+                logger.warning(f"Failed to delete old image {old_avatar_id}: {e}")
+
+        return {
+            "public_id": response["public_id"],
+            "url": response.get("secure_url"),
+        }
 
 
-    async def upload_note_image(self, file: UploadFile, user_id: uuid.UUID, note_id: uuid.UUID):
-        file_size = await self.validate_file(file, ImageCategory.NOTE_IMG)
+    async def upload_note_image(
+        self,
+        file: UploadFile,
+        user_id: uuid.UUID,
+        note_id: uuid.UUID,
+        prevalidated_size: int | None = None,
+    ):
+        file_size = (
+            prevalidated_size
+            if prevalidated_size is not None
+            else await self.validate_file(file, ImageCategory.NOTE_IMG)
+        )
 
-
-     
         file_path = f"CNOTE/NOTES/{user_id}/{note_id}"
-        
 
         try:
             response = await asyncio.to_thread(
                 upload,
                 file.file,
                 folder=file_path,
-                resource_type="auto"
+                resource_type="auto",
+                timeout=30,
             )
             return {
                 "public_id": response["public_id"],
@@ -149,9 +158,10 @@ class FileUploadServices:
                 "format": response.get("format", ""),
             }
         except Exception as e:
+            logger.error(f"Cloudinary note image upload failed: {e}")
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Cloudinary upload failed: {str(e)}"
+                detail="Image upload failed",
             )
         
     async def upload_form_logo(self, file: UploadFile, user_id: uuid.UUID, form_id: str):
@@ -164,16 +174,18 @@ class FileUploadServices:
                 upload,
                 file.file,
                 folder=file_path,
-                resource_type="auto"
+                resource_type="auto",
+                timeout=30,
             )
             return {
                 "public_id": response["public_id"],
                 "url": response.get("secure_url"),
             }
         except Exception as e:
+            logger.error(f"Cloudinary form logo upload failed: {e}")
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Cloudinary upload failed: {str(e)}"
+                detail="Image upload failed",
             )
 
     async def delete_file(self, cloudinary_public_id: str):
@@ -181,11 +193,12 @@ class FileUploadServices:
         try:
             await asyncio.to_thread(
                 destroy,
-                cloudinary_public_id
+                cloudinary_public_id,
+                timeout=30,
             )
         except Exception as e:
             logger.error(f"Warning: Failed to delete old image: {e}")
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"image delete failed:"
+                detail="Image delete failed",
             )

@@ -3,10 +3,22 @@ import { format } from 'date-fns';
 import toast from 'react-hot-toast';
 import Button from '../ui/Button';
 import { formsApi } from '../../services/formsApi';
-import { generateResponsesDocx, formatCellValue, type DocxExportOptions } from '../../utils/docxExport';
+import { formatHumanDate } from '../../utils/dateFormat';
+import type { DocxExportOptions } from '../../utils/docxExport';
 import type { Form, FormResponseItem } from '../../types/forms';
 import DocxResponseOrderModal from './DocxResponseOrderModal';
 import './DocxExportModal.css';
+
+function formatCellValue(val: any, fieldType?: string): string {
+  if (val === null || val === undefined || val === '') return '—';
+  if (Array.isArray(val)) {
+    return val.length > 0 ? val.join(', ') : '—';
+  }
+  if (fieldType === 'date') {
+    return formatHumanDate(String(val));
+  }
+  return String(val);
+}
 
 interface DocxExportModalProps {
   isOpen: boolean;
@@ -23,7 +35,9 @@ export default function DocxExportModal({
 }: DocxExportModalProps) {
   const [allResponses, setAllResponses] = useState<FormResponseItem[]>(responses);
   const [orderedResponses, setOrderedResponses] = useState<FormResponseItem[]>(responses);
-  const [isOrderCustomized, setIsOrderCustomized] = useState(false);
+  const [isLoadingAll, setIsLoadingAll] = useState(false);
+  const [loadedCount, setLoadedCount] = useState(0);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [isOrderModalOpen, setIsOrderModalOpen] = useState(false);
 
   // Quick move inputs in the sidebar
@@ -34,47 +48,78 @@ export default function DocxExportModal({
   const [previewPage, setPreviewPage] = useState(1);
   const [previewPageSize, setPreviewPageSize] = useState<number>(20);
 
+  // Always fetch the full dataset from offset = 0 once when opened (never slice from current page)
   useEffect(() => {
-    setAllResponses(responses);
-    if (!isOrderCustomized) {
-      setOrderedResponses(responses);
-    } else {
-      setOrderedResponses(prev => {
-        const existingIds = new Set(prev.map(r => r.id));
-        const newItems = responses.filter(r => !existingIds.has(r.id));
-        return [...prev, ...newItems];
-      });
-    }
+    if (!isOpen || !form?.id) return;
 
     let isMounted = true;
-    async function fetchAllRemaining() {
-      if (!form?.id || responses.length < 50) return;
+    setIsLoadingAll(true);
+    setLoadFailed(false);
+    setLoadedCount(0);
+    setPreviewPage(1);
+
+    async function fetchAllResponses() {
       try {
-        let loaded = [...responses];
-        let offset = responses.length;
-        while (true) {
-          const batch = await formsApi.listResponses(form.id, { limit: 200, offset });
-          if (!batch || batch.length === 0) break;
-          loaded = [...loaded, ...batch];
+        const loaded: FormResponseItem[] = [];
+        let offset = 0;
+        const pageSize = 200;
+        while (isMounted) {
+          const batch = await formsApi.listResponses(form.id, { limit: pageSize, offset, sort: 'newest' });
+          if (!isMounted || !batch || batch.length === 0) break;
+          loaded.push(...batch);
+          setLoadedCount(loaded.length);
           offset += batch.length;
-          if (batch.length < 200) break;
+          if (batch.length < pageSize) break;
         }
         if (isMounted) {
           setAllResponses(loaded);
-          setOrderedResponses(prev => {
-            if (!isOrderCustomized) return loaded;
-            const existingIds = new Set(prev.map(r => r.id));
-            const newItems = loaded.filter(r => !existingIds.has(r.id));
-            return [...prev, ...newItems];
-          });
+          setOrderedResponses(loaded);
         }
       } catch (err) {
-        console.warn('Could not fetch remaining responses for export', err);
+        console.warn('Could not fetch all responses for export', err);
+        if (isMounted) {
+          setLoadFailed(true);
+          toast.error('Could not load all responses for export. Showing current page only.');
+          setAllResponses(responses);
+          setOrderedResponses(responses);
+        }
+      } finally {
+        if (isMounted) {
+          setIsLoadingAll(false);
+        }
       }
     }
-    fetchAllRemaining();
-    return () => { isMounted = false; };
-  }, [form?.id, responses, isOrderCustomized]);
+
+    fetchAllResponses();
+    return () => {
+      isMounted = false;
+    };
+    // Intentionally depend only on modal open state and form id to avoid re-fetching on row reorder
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, form?.id]);
+
+  // Body scroll lock & Escape close (only when nested order modal is closed)
+  useEffect(() => {
+    if (!isOpen) return;
+    const win = window as any;
+    win.__cnoteModalOpenCount = (win.__cnoteModalOpenCount || 0) + 1;
+    document.body.style.overflow = 'hidden';
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isOrderModalOpen) {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      win.__cnoteModalOpenCount = Math.max(0, (win.__cnoteModalOpenCount || 1) - 1);
+      if (win.__cnoteModalOpenCount === 0) {
+        document.body.style.overflow = '';
+      }
+    };
+  }, [isOpen, isOrderModalOpen, onClose]);
 
   const sortedFields = useMemo(() => {
     return form ? [...form.fields].sort((a, b) => a.order - b.order) : [];
@@ -211,21 +256,19 @@ export default function DocxExportModal({
     const [removed] = copy.splice(from - 1, 1);
     copy.splice(to - 1, 0, removed);
     setOrderedResponses(copy);
-    setIsOrderCustomized(true);
 
     if (previewPageSize > 0) {
       const targetPage = Math.ceil(to / previewPageSize);
       setPreviewPage(targetPage);
     }
 
-    toast.success(`Moved response #${from} to position #${to}!`);
+    toast.success(`Moved response #${from} to position #${to}`);
     setSidebarFrom('');
     setSidebarTo('');
   };
 
   const handleResetOrder = () => {
     setOrderedResponses([...allResponses]);
-    setIsOrderCustomized(false);
     setPreviewPage(1);
     toast.success('Reset to original response order.');
   };
@@ -259,7 +302,8 @@ export default function DocxExportModal({
         selectedFieldIds: Array.from(selectedFieldIds),
       };
 
-      // Export using the customized orderedResponses!
+      // Dynamically load heavy docx + jszip bundle only when actually exporting
+      const { generateResponsesDocx } = await import('../../utils/docxExport');
       const blob = await generateResponsesDocx(form, orderedResponses, options);
       const blobUrl = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -272,7 +316,7 @@ export default function DocxExportModal({
       document.body.removeChild(a);
       window.URL.revokeObjectURL(blobUrl);
 
-      toast.success('Word document (.docx) generated and downloaded with custom row order!');
+      toast.success(hasCustomOrder ? 'Word document downloaded with custom row order' : 'Word document downloaded');
       onClose();
     } catch (err: any) {
       console.error('Failed to export DOCX:', err);
@@ -292,8 +336,8 @@ export default function DocxExportModal({
               <i className="fa-solid fa-file-word" />
             </div>
             <div className="docx-modal__title-text">
-              <h2>Export Responses to Word (.docx)</h2>
-              <p>Live A4 Paper Preview • Genuine Microsoft Word Table Output</p>
+              <h2>Export responses to Word (.docx)</h2>
+              <p>A4 preview and native Word table</p>
             </div>
           </div>
           <button className="docx-modal__close-btn" onClick={onClose} aria-label="Close modal">
@@ -389,7 +433,7 @@ export default function DocxExportModal({
                   <button
                     type="submit"
                     className="docx-sidebar-quick-move-btn"
-                    disabled={!sidebarFrom || !sidebarTo}
+                    disabled={isLoadingAll || !sidebarFrom || !sidebarTo}
                     title="Move row position"
                   >
                     Move
@@ -401,10 +445,11 @@ export default function DocxExportModal({
               <button
                 type="button"
                 className="docx-sidebar-open-order-btn"
+                disabled={isLoadingAll}
                 onClick={() => setIsOrderModalOpen(true)}
               >
                 <i className="fa-solid fa-arrow-down-up-across-line" />
-                <span>Arrange Response Order ({totalResponses})</span>
+                <span>Arrange Response Order ({isLoadingAll ? '…' : totalResponses})</span>
               </button>
 
               {hasCustomOrder && (
@@ -441,7 +486,7 @@ export default function DocxExportModal({
               </div>
               <span className="docx-help-text">
                 {orientation === 'landscape'
-                  ? '✓ Landscape gives wide tables room to breathe (297 × 210 mm).'
+                  ? 'Landscape gives wide tables room to breathe (297 × 210 mm).'
                   : 'Portrait is ideal for forms with 2–4 columns (210 × 297 mm).'}
               </span>
             </div>
@@ -556,7 +601,18 @@ export default function DocxExportModal({
                   A4 {orientation === 'landscape' ? 'Landscape' : 'Portrait'}
                 </span>
                 <span>•</span>
-                <span>{totalResponses} Total Responses</span>
+                {isLoadingAll ? (
+                  <span>
+                    <i className="fa-solid fa-spinner fa-spin" /> Loading all responses ({loadedCount}…)
+                  </span>
+                ) : (
+                  <span>{totalResponses} Total Responses</span>
+                )}
+                {!isLoadingAll && loadFailed && (
+                  <span className="docx-order-status-pill docx-order-status-pill--warn">
+                    Partial page fallback
+                  </span>
+                )}
                 {hasCustomOrder && (
                   <span className="docx-order-status-pill docx-order-status-pill--custom">
                     Custom Order
@@ -699,6 +755,7 @@ export default function DocxExportModal({
                           const globalRowIndex = startIdx + idx + 1;
                           const originalPos = originalIndexMap.get(res.id);
                           const wasMoved = originalPos !== undefined && originalPos !== globalRowIndex;
+                          const ansMap = new Map(res.answers.map(a => [a.field_id, a.value]));
 
                           return (
                             <tr key={res.id}>
@@ -724,14 +781,11 @@ export default function DocxExportModal({
                                   {format(new Date(res.submitted_at), 'yyyy-MM-dd HH:mm')}
                                 </td>
                               )}
-                              {activeFields.map(field => {
-                                const ans = res.answers.find(a => a.field_id === field.id);
-                                return (
-                                  <td key={field.id}>
-                                    {formatCellValue(ans?.value)}
-                                  </td>
-                                );
-                              })}
+                              {activeFields.map(field => (
+                                <td key={field.id}>
+                                  {formatCellValue(ansMap.get(field.id), field.type)}
+                                </td>
+                              ))}
                             </tr>
                           );
                         })
@@ -777,9 +831,14 @@ export default function DocxExportModal({
               type="button"
               className="docx-download-btn"
               onClick={handleDownloadDocx}
-              disabled={isExporting || (activeFields.length === 0 && !includeTimestamp && !includeResponseId && !includeIndex)}
+              disabled={isLoadingAll || isExporting || (activeFields.length === 0 && !includeTimestamp && !includeResponseId && !includeIndex)}
             >
-              {isExporting ? (
+              {isLoadingAll ? (
+                <>
+                  <i className="fa-solid fa-spinner fa-spin" />
+                  <span>Loading responses ({loadedCount})…</span>
+                </>
+              ) : isExporting ? (
                 <>
                   <i className="fa-solid fa-spinner fa-spin" />
                   <span>Generating Word Document…</span>
@@ -804,7 +863,6 @@ export default function DocxExportModal({
         form={form}
         onUpdateOrder={newOrder => {
           setOrderedResponses(newOrder);
-          setIsOrderCustomized(true);
         }}
         onResetOrder={handleResetOrder}
       />

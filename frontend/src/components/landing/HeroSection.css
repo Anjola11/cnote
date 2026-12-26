@@ -3,27 +3,21 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 80px 16px 40px;
-  background:
-    radial-gradient(ellipse 80% 60% at 50% -10%, rgba(76,58,148,0.08) 0%, transparent 70%),
-    radial-gradient(ellipse 40% 40% at 80% 60%, rgba(76,58,148,0.05) 0%, transparent 60%),
-    var(--bg);
+  padding: 80px 16px 48px;
+  background: var(--bg);
 }
 [data-theme='dark'] .hero {
-  background:
-    radial-gradient(ellipse 80% 60% at 50% -10%, rgba(139, 124, 246, 0.12) 0%, transparent 70%),
-    radial-gradient(ellipse 40% 40% at 80% 60%, rgba(139, 124, 246, 0.08) 0%, transparent 60%),
-    var(--bg);
+  background: var(--bg);
 }
 
 [data-theme='dark'] .hero__badge {
-  background: rgba(139, 124, 246, 0.15);
-  border: 1px solid rgba(139, 124, 246, 0.35);
-  color: #9D8FF8;
+  background: var(--accent-light);
+  border: 1px solid var(--border);
+  color: var(--accent);
 }
 
 [data-theme='dark'] .hero__headline em {
-  color: #9D8FF8;
+  color: var(--accent);
 }
 
 
@@ -41,9 +35,10 @@
   align-items: center;
   gap: 8px;
   background: var(--accent-light);
+  border: 1px solid var(--border);
   color: var(--accent);
-  padding: 6px 14px;
-  border-radius: 999px;
+  padding: 4px 12px;
+  border-radius: var(--radius-sm);
   font-size: 13px;
   font-weight: 500;
   margin-bottom: 24px;
@@ -145,12 +140,12 @@
 .hero__mockup-badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 999px;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
   font-size: 11px;
   font-weight: 500;
-  background: rgba(124, 58, 237, 0.1);
+  background: color-mix(in srgb, var(--cat-spirit) 10%, transparent);
   color: var(--cat-spirit);
   margin-bottom: 12px;
 }

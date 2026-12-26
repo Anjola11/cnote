@@ -1,8 +1,11 @@
 import { useRef, useEffect } from 'react';
 import { gsap } from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import Card from '../ui/Card';
 import { useTheme } from '../../hooks/useTheme';
 import './FeaturesSection.css';
+
+gsap.registerPlugin(ScrollTrigger);
 
 const FEATURES = [
   {
@@ -15,32 +18,33 @@ const FEATURES = [
   {
     icon: 'fa-solid fa-book-bible',
     title: 'Scripture at your fingertips',
-    description: 'Search and embed Bible verses inline. Build your devotional journal with beautifully formatted scripture blocks.',
-    light: { color: 'var(--cat-spirit)', bg: 'rgba(124, 58, 237, 0.1)' },
-    dark: { color: '#7C6FD4', bg: '#3D3580' }
+    description: 'Search and embed Bible verses inline. Build your devotional journal with structured scripture blocks.',
+    light: { color: 'var(--cat-spirit)', bg: 'rgba(76, 58, 148, 0.1)' },
+    dark: { color: '#8B7CF6', bg: 'rgba(139, 124, 246, 0.15)' }
   },
   {
     icon: 'fa-solid fa-feather',
     title: 'Free-form writing',
-    description: 'Rich text with bold, italic, images, quotes, and hyperlinks. Your thoughts deserve a beautiful canvas.',
+    description: 'Rich text with bold, italic, images, quotes, and hyperlinks on a focused editorial canvas.',
     light: { color: 'var(--cat-general)', bg: 'rgba(217, 119, 6, 0.1)' },
-    dark: { color: '#F0A500', bg: '#3D2E00' }
+    dark: { color: '#F0A500', bg: 'rgba(240, 165, 0, 0.15)' }
   },
 ];
 
 export default function FeaturesSection() {
   const sectionRef = useRef<HTMLDivElement>(null);
   const cardsRef = useRef<HTMLDivElement>(null);
-  const { theme } = useTheme();
+  const { isDark } = useTheme();
 
   useEffect(() => {
     if (!cardsRef.current) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const ctx = gsap.context(() => {
       gsap.fromTo(
         cardsRef.current!.children,
-        { opacity: 0, y: 40 },
+        { opacity: 0, y: 24 },
         {
-          opacity: 1, y: 0, duration: 0.5, stagger: 0.12, ease: 'power2.out',
+          opacity: 1, y: 0, duration: 0.45, stagger: 0.1, ease: 'power2.out',
           scrollTrigger: { trigger: cardsRef.current, start: 'top 80%' },
         }
       );
@@ -60,7 +64,7 @@ export default function FeaturesSection() {
 
       <div className="features__grid" ref={cardsRef}>
         {FEATURES.map((feature) => {
-          const style = theme === 'dark' ? feature.dark : feature.light;
+          const style = isDark ? feature.dark : feature.light;
           return (
             <Card key={feature.title} hoverable={false} className="features__card">
               <div

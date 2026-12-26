@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback } from 'react';
+import React, { createContext, useContext, useState, useCallback, useMemo } from 'react';
 import CnoteLoader from '../components/ui/CnoteLoader';
 
 interface LoaderContextType {
@@ -14,8 +14,10 @@ export function LoaderProvider({ children }: { children: React.ReactNode }) {
     setIsLoading(loading);
   }, []);
 
+  const value = useMemo(() => ({ setIsLoading: setGlobalLoading }), [setGlobalLoading]);
+
   return (
-    <LoaderContext.Provider value={{ setIsLoading: setGlobalLoading }}>
+    <LoaderContext.Provider value={value}>
       {children}
       {isLoading && <CnoteLoader />}
     </LoaderContext.Provider>

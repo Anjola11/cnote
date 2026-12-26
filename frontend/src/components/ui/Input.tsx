@@ -17,7 +17,8 @@ export default function Input({
   className,
   ...props
 }: InputProps) {
-  const id = useId();
+  const generatedId = useId();
+  const id = props.id || generatedId;
   const [showPassword, setShowPassword] = useState(false);
   const errorRef = useRef<HTMLDivElement>(null);
   const isPassword = type === 'password';
@@ -51,9 +52,8 @@ export default function Input({
             className="input-group__toggle"
             onClick={() => setShowPassword(!showPassword)}
             aria-label={showPassword ? 'Hide password' : 'Show password'}
-            tabIndex={-1}
           >
-            <i className={clsx('fa-solid', showPassword ? 'fa-eye-slash' : 'fa-eye')} />
+            <i className={clsx('fa-solid', showPassword ? 'fa-eye-slash' : 'fa-eye')} aria-hidden="true" />
           </button>
         )}
       </div>

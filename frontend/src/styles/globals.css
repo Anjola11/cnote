@@ -22,23 +22,13 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Smooth theme transitions */
-body,
-body * {
-  transition:
-    background-color 0.4s ease,
-    color 0.3s ease,
-    border-color 0.3s ease;
+/* Avoid universal `*` transition — it fights component micro-interactions and causes paint jank */
+body {
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 h1, h2, h3 {
   font-family: var(--font-heading);
-}
-
-@media (max-width: 768px) {
-  h1 { font-size: 28px !important; }
-  h2 { font-size: 24px !important; }
-  h3 { font-size: 20px !important; }
 }
 
 .mobile-back-container {
@@ -195,16 +185,16 @@ img {
 
 /* Scripture block */
 .scripture-block {
-  background: rgba(124, 58, 237, 0.05);
+  background: color-mix(in srgb, var(--cat-spirit) 6%, transparent);
   border-left: 3px solid var(--cat-spirit);
   border-radius: var(--radius-md);
-  padding: 14px 16px;
+  padding: 16px;
   margin: 16px 0;
 }
 .scripture-block .scripture-ref {
   font-family: var(--font-body);
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--cat-spirit);
   margin-bottom: 4px;
 }

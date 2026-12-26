@@ -1,4 +1,4 @@
-﻿import pytest
+import pytest
 from httpx import AsyncClient
 
 @pytest.mark.asyncio
@@ -63,3 +63,9 @@ async def test_public_form_submission_and_analytics(async_client: AsyncClient, a
     assert csv_res.status_code == 200
     assert "text/csv" in csv_res.headers["content-type"]
     assert "AI Copilot" in csv_res.text
+
+    summary_res = await async_client.get(f"/api/v1/forms/{form_id}/responses/summary", headers=auth_headers)
+    assert summary_res.status_code == 200
+    summary_data = summary_res.json()["data"]
+    assert len(summary_data) >= 1
+    assert summary_data[0]["text_count"] == 1

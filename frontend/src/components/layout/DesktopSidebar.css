@@ -22,6 +22,12 @@
   margin-bottom: 20px;
   padding: 0 8px;
 }
+.desktop-sidebar__brand {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  border-radius: var(--radius-sm);
+}
 .desktop-sidebar__logo {
   height: 40px;
   width: auto;
@@ -58,13 +64,10 @@
 }
 
 .desktop-sidebar__section-title {
-  font-size: 10px; /* Reduced */
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
   padding: 0 16px;
-  opacity: 0.8;
 }
 
 .desktop-sidebar__history-list {
@@ -76,13 +79,13 @@
 .desktop-sidebar__history-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 8px 16px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   color: var(--text-secondary);
   text-decoration: none;
-  font-size: 13.5px;
-  transition: all 0.2s;
+  font-size: 14px;
+  transition: background-color 0.15s ease, color 0.15s ease;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -120,14 +123,14 @@
 .desktop-sidebar__link {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 16px; /* Reduced vertical padding */
-  border-radius: var(--radius-md);
-  color: var(--text-muted); /* More subtle color */
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
   text-decoration: none;
   font-weight: 500;
-  font-size: 12.5px; /* Reduced font size */
-  transition: all 0.2s;
+  font-size: 13px;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 .desktop-sidebar__link i {
   font-size: 13px; /* Reduced icon size */
@@ -149,6 +152,23 @@
   margin-top: auto;
   padding-top: 12px;
   border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.desktop-sidebar__theme-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px;
+  gap: 8px;
+}
+
+.desktop-sidebar__theme-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
 }
 
 .desktop-sidebar__user {
@@ -172,7 +192,7 @@
   background: var(--accent-light);
   color: var(--accent);
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 600;
   display: flex;
   align-items: center;
   justify-content: center;
