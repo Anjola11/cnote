@@ -1,27 +1,27 @@
 .badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 999px;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
   font-size: 12px;
   font-weight: 500;
   font-family: var(--font-body);
   white-space: nowrap;
 }
 .badge i {
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .badge--prog {
-  background: var(--accent-light);
+  background: color-mix(in srgb, var(--cat-prog) 10%, transparent);
   color: var(--cat-prog);
 }
 .badge--spirit {
-  background: rgba(124, 58, 237, 0.1);
+  background: color-mix(in srgb, var(--cat-spirit) 10%, transparent);
   color: var(--cat-spirit);
 }
 .badge--general {
-  background: rgba(217, 119, 6, 0.1);
+  background: color-mix(in srgb, var(--cat-general) 10%, transparent);
   color: var(--cat-general);
 }

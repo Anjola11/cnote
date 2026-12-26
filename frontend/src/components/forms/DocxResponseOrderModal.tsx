@@ -18,13 +18,16 @@ interface DocxResponseOrderModalProps {
 /**
  * Helper to get a human-readable summary of the first 2-3 fields with values
  */
-function getResponsePreview(response: FormResponseItem, fields: FormField[]): string {
+function getResponsePreview(
+  fields: FormField[],
+  ansMap: Map<string, any>
+): string {
   const parts: string[] = [];
   for (const field of fields) {
     if (parts.length >= 2) break;
-    const ans = response.answers.find(a => a.field_id === field.id);
-    if (ans && ans.value !== null && ans.value !== undefined && ans.value !== '') {
-      const formatted = formatCellValue(ans.value);
+    const val = ansMap.get(field.id);
+    if (val !== null && val !== undefined && val !== '') {
+      const formatted = formatCellValue(val, field.type);
       if (formatted && formatted !== '—') {
         const shortVal = formatted.length > 30 ? formatted.slice(0, 30) + '…' : formatted;
         parts.push(`${field.label || 'Field'}: ${shortVal}`);
@@ -66,6 +69,33 @@ export default function DocxResponseOrderModal({
     return form ? [...form.fields].sort((a, b) => a.order - b.order) : [];
   }, [form]);
 
+  // Precompute answer lookup maps per response for O(1) preview & search
+  const answerMaps = useMemo(() => {
+    const outer = new Map<string, Map<string, any>>();
+    for (const r of orderedResponses) {
+      const inner = new Map<string, any>();
+      for (const a of r.answers) {
+        inner.set(a.field_id, a.value);
+      }
+      outer.set(r.id, inner);
+    }
+    return outer;
+  }, [orderedResponses]);
+
+  // Filtered rows for search (memoized)
+  const filteredList = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    return orderedResponses
+      .map((res, index) => ({ res, index }))
+      .filter(({ res, index }) => {
+        if (!q) return true;
+        const posStr = String(index + 1);
+        const origPosStr = String(originalIndexMap.get(res.id) || '');
+        if (posStr === q || origPosStr === q || res.id.toLowerCase().includes(q)) return true;
+        return res.answers.some(a => String(a.value || '').toLowerCase().includes(q));
+      });
+  }, [orderedResponses, searchQuery, originalIndexMap]);
+
   // Reset inputs when opening
   useEffect(() => {
     if (isOpen) {
@@ -75,6 +105,19 @@ export default function DocxResponseOrderModal({
       setRowTargetInputs({});
     }
   }, [isOpen]);
+
+  // Escape key closes this modal without closing the parent export modal
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -160,18 +203,6 @@ export default function DocxResponseOrderModal({
     onUpdateOrder(reversed);
     toast.success('Reversed current order.');
   };
-
-  // Filtered rows for search
-  const filteredList = orderedResponses.map((res, index) => ({ res, index })).filter(({ res, index }) => {
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase().trim();
-    const posStr = String(index + 1);
-    const origPosStr = String(originalIndexMap.get(res.id) || '');
-    if (posStr === q || origPosStr === q || res.id.toLowerCase().includes(q)) return true;
-
-    // Check answers
-    return res.answers.some(a => String(a.value || '').toLowerCase().includes(q));
-  });
 
   // Drag and drop handlers
   const handleDragStart = (e: React.DragEvent, index: number) => {
@@ -414,7 +445,7 @@ export default function DocxResponseOrderModal({
                   {/* Summary / Answers info */}
                   <div className="docx-order-row__info">
                     <div className="docx-order-row__preview-text">
-                      {getResponsePreview(res, sortedFields)}
+                      {getResponsePreview(sortedFields, answerMaps.get(res.id) || new Map())}
                     </div>
                     <div className="docx-order-row__meta">
                       <span>

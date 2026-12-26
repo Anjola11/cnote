@@ -48,15 +48,21 @@
   font-size: 14px;
   padding: 4px;
   border-radius: 4px;
-  transition: all 0.2s;
+  transition: color 0.15s ease, background-color 0.15s ease, opacity 0.15s ease;
   display: flex;
   align-items: center;
   justify-content: center;
   opacity: 0;
 }
 
-.scripture-block:hover .scripture-block__delete {
+.scripture-block:hover .scripture-block__delete,
+.scripture-block:focus-within .scripture-block__delete {
   opacity: 1;
+}
+@media (hover: none) {
+  .scripture-block__delete {
+    opacity: 1;
+  }
 }
 
 .scripture-block__delete:hover {

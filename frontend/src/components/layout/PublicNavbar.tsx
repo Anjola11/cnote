@@ -1,12 +1,14 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { useTheme } from '../../hooks/useTheme';
 import Logo from '../ui/Logo';
 import Button from '../ui/Button';
 import './Navbar.css';
 
 export default function PublicNavbar() {
   const { user } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   const [scrolled, setScrolled] = useState(false);
 
   useEffect(() => {
@@ -17,6 +19,9 @@ export default function PublicNavbar() {
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
+  const themeIcon = theme === 'dark' ? 'fa-moon' : theme === 'light' ? 'fa-sun' : 'fa-desktop';
+  const themeLabel = theme === 'dark' ? 'Dark' : theme === 'light' ? 'Light' : 'System';
+
   return (
     <nav className={`navbar navbar--public ${scrolled ? 'navbar--scrolled' : 'navbar--transparent'}`}>
       <div className="navbar__inner">
@@ -25,6 +30,16 @@ export default function PublicNavbar() {
         </Link>
 
         <div className="navbar__actions">
+          <button
+            type="button"
+            className="navbar__theme-btn"
+            onClick={toggleTheme}
+            aria-label={`Theme: ${themeLabel}. Click to switch.`}
+            title={`Theme: ${themeLabel}`}
+          >
+            <i className={`fa-solid ${themeIcon}`} aria-hidden="true" />
+          </button>
+
           {user ? (
             <Link to="/feed">
               <Button variant="primary" size="sm" icon="fa-solid fa-house">
@@ -33,7 +48,7 @@ export default function PublicNavbar() {
             </Link>
           ) : (
             <div className="navbar__guest-actions">
-              <Link to="/login" className="hide-mobile">
+              <Link to="/login">
                 <Button variant="ghost" size="sm">Log in</Button>
               </Link>
               <Link to="/signup">

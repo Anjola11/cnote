@@ -55,10 +55,20 @@ TestingSessionLocal = async_sessionmaker(
 
 @pytest.fixture(scope="session", autouse=True)
 def override_external_services():
+    fake_redis = AsyncMock()
+    fake_redis.get.return_value = None
+    fake_redis.set.return_value = True
+    fake_redis.setex.return_value = True
+    fake_redis.delete.return_value = 1
+    fake_redis.ping.return_value = True
+    fake_redis.aclose.return_value = None
     with patch("src.db.redis.check_redis_connection", new_callable=AsyncMock), \
-         patch("src.db.redis.redis_client", new_callable=AsyncMock), \
+         patch("src.db.redis.redis_client", fake_redis), \
+         patch("src.utils.dependencies.redis_client", fake_redis), \
+         patch("src.auth.services.redis_client", fake_redis), \
+         patch("src.notes.tasks.redis_client", fake_redis), \
          patch("src.emailServices.main.EmailServices.send_email", return_value=True):
-        yield
+        yield fake_redis
 
 @pytest_asyncio.fixture(scope="function", autouse=True)
 async def setup_db():

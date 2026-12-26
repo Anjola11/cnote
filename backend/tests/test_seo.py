@@ -1,4 +1,4 @@
-﻿import pytest
+import pytest
 import uuid
 from httpx import AsyncClient
 
@@ -13,7 +13,7 @@ async def test_seo_note_endpoint(async_client: AsyncClient, auth_headers):
     seo_res = await async_client.get(f"/api/v1/public/seo/note/{token}")
     assert seo_res.status_code == 200
     assert seo_res.headers.get("Cache-Control") == "public, s-maxage=300, stale-while-revalidate=86400"
-    assert seo_res.headers.get("X-Robots-Tag") == "noindex"
+    assert seo_res.headers.get("X-Robots-Tag") == "noindex, nofollow"
     
     data = seo_res.json()["data"]
     assert data["type"] == "note"
@@ -56,8 +56,8 @@ async def test_seo_sitemap_entries_excludes_forms(async_client: AsyncClient, aut
     types = [e["type"] for e in entries]
     tokens = [e["identifier"] for e in entries]
 
-    assert "note" in types
-    assert note_token in tokens
+    assert "note" not in types
+    assert note_token not in tokens
     assert "form" not in types
     assert str(form_id) not in tokens
 

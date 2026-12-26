@@ -29,4 +29,8 @@ def get_user_id_or_ip(request: Request) -> str:
 	return get_remote_address(request)
 
 
-limiter = Limiter(key_func=get_remote_address)
+from src.config import Config
+
+
+storage_uri = Config.REDIS_URL if getattr(Config, "IS_PRODUCTION", False) else "memory://"
+limiter = Limiter(key_func=get_remote_address, storage_uri=storage_uri)

@@ -1,8 +1,39 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import {
+  useQuery,
+  useInfiniteQuery,
+  useMutation,
+  useQueryClient,
+  type InfiniteData,
+} from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { formsApi } from '../services/formsApi';
-import type { Form, FormField, FormResponseItem, AnswerIn } from '../types/forms';
+import type { Form, FormField, FormListItem, FormResponseItem, AnswerIn } from '../types/forms';
+
+export const FORMS_PAGE_SIZE = 24;
+export const BIN_FORMS_PAGE_SIZE = 30;
+
+export interface FormsListPageData {
+  items: FormListItem[];
+  total: number;
+}
+
+function mapInfiniteFormsPage(
+  old: InfiniteData<FormsListPageData> | undefined,
+  updater: (items: FormListItem[]) => FormListItem[]
+): InfiniteData<FormsListPageData> | undefined {
+  if (!old) return old;
+  let removed = 0;
+  const pages = old.pages.map(page => {
+    const nextItems = updater(page.items);
+    removed += page.items.length - nextItems.length;
+    return { ...page, items: nextItems };
+  });
+  return {
+    ...old,
+    pages: pages.map(page => ({ ...page, total: Math.max(0, page.total - removed) })),
+  };
+}
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -27,10 +58,48 @@ export function useForms(params?: { limit?: number; offset?: number }) {
   });
 }
 
+export function useInfiniteForms(params?: {
+  q?: string;
+  status?: string;
+  sort?: string;
+  pageSize?: number;
+}) {
+  const pageSize = params?.pageSize ?? FORMS_PAGE_SIZE;
+  const q = params?.q?.trim() || undefined;
+  const status = params?.status && params.status !== 'all' ? params.status : undefined;
+  const sort = params?.sort || 'updated_at';
+
+  return useInfiniteQuery({
+    queryKey: ['forms_infinite', q || '', status || 'all', sort],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) =>
+      formsApi.listPage({ limit: pageSize, offset: pageParam, q, status, sort }),
+    getNextPageParam: (lastPage, allPages) => {
+      if (lastPage.items.length < pageSize) return undefined;
+      const loaded = allPages.reduce((sum, page) => sum + page.items.length, 0);
+      if (loaded >= lastPage.total) return undefined;
+      return loaded;
+    },
+    placeholderData: (prev) => prev,
+  });
+}
+
 export function useDeletedForms() {
   return useQuery({
     queryKey: ['deleted_forms'],
-    queryFn: () => formsApi.listDeleted(),
+    queryFn: () => formsApi.listDeleted({ limit: BIN_FORMS_PAGE_SIZE, offset: 0 }),
+  });
+}
+
+export function useInfiniteDeletedForms(pageSize = BIN_FORMS_PAGE_SIZE) {
+  return useInfiniteQuery({
+    queryKey: ['deleted_forms_infinite'],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => formsApi.listDeleted({ limit: pageSize, offset: pageParam }),
+    getNextPageParam: (lastPage, allPages) => {
+      if (lastPage.length < pageSize) return undefined;
+      return allPages.reduce((sum, page) => sum + page.length, 0);
+    },
   });
 }
 
@@ -42,11 +111,31 @@ export function useForm(id: string) {
   });
 }
 
-export function useFormResponses(formId: string, params?: { limit?: number; offset?: number }) {
+export function useFormResponses(
+  formId: string,
+  params?: { limit?: number; offset?: number; q?: string; sort?: 'newest' | 'oldest' }
+) {
   return useQuery({
     queryKey: ['form_responses', formId, params],
     queryFn: () => formsApi.listResponses(formId, params),
     enabled: !!formId,
+  });
+}
+
+export interface FormResponsesPage {
+  items: FormResponseItem[];
+  total: number;
+}
+
+export function useFormResponsesPage(
+  formId: string,
+  params?: { limit?: number; offset?: number; q?: string; sort?: 'newest' | 'oldest' }
+) {
+  return useQuery({
+    queryKey: ['form_responses', formId, 'page', params],
+    queryFn: () => formsApi.listResponsesPage(formId, params),
+    enabled: !!formId,
+    placeholderData: (prev) => prev,
   });
 }
 
@@ -67,22 +156,24 @@ export function useCreateForm() {
   return useMutation({
     mutationFn: () => formsApi.create({ title: 'Untitled Form' }),
     onSuccess: (form) => {
-      // Prepend to list cache without waiting for a full refetch
-      queryClient.setQueryData<any[]>(['forms'], (old) => [
-        {
-          id: form.id,
-          title: form.title,
-          description: form.description,
-          layout_type: form.layout_type,
-          is_published: form.is_published,
-          accepts_responses: form.accepts_responses,
-          closes_at: form.closes_at,
-          created_at: form.created_at,
-          updated_at: form.updated_at,
-          response_count: 0,
-        },
+      // Prepend to all matching list caches without waiting for a full refetch
+      const newItem = {
+        id: form.id,
+        title: form.title,
+        description: form.description,
+        layout_type: form.layout_type,
+        is_published: form.is_published,
+        accepts_responses: form.accepts_responses,
+        closes_at: form.closes_at,
+        created_at: form.created_at,
+        updated_at: form.updated_at,
+        response_count: 0,
+      };
+      queryClient.setQueriesData<any[]>({ queryKey: ['forms'] }, (old) => [
+        newItem,
         ...(old ?? []),
       ]);
+      queryClient.invalidateQueries({ queryKey: ['forms_infinite'] });
       navigate(`/forms/${form.id}/edit`);
     },
     onError: (err: any) => {
@@ -107,13 +198,15 @@ export function useUpdateForm(formId: string) {
       });
       return { previous };
     },
-    onError: (_err, _vars, context: any) => {
+    onError: (err: any, _vars, context: any) => {
       if (context?.previous) queryClient.setQueryData(['form', formId], context.previous);
-      toast.error('Could not save — reverted.');
+      const serverMsg = err?.response?.data?.message || err?.response?.data?.detail;
+      toast.error(typeof serverMsg === 'string' ? serverMsg : 'Could not save — reverted.');
     },
     onSuccess: () => {
       // Invalidate list so the title/status are fresh there too
       queryClient.invalidateQueries({ queryKey: ['forms'] });
+      queryClient.invalidateQueries({ queryKey: ['forms_infinite'] });
     },
   });
 }
@@ -141,7 +234,8 @@ export function usePublishForm(formId: string) {
     onSuccess: (form) => {
       queryClient.setQueryData(['form', formId], form);
       queryClient.invalidateQueries({ queryKey: ['forms'] });
-      toast.success('Form published!');
+      queryClient.invalidateQueries({ queryKey: ['forms_infinite'] });
+      toast.success('Form published');
     },
   });
 }
@@ -156,18 +250,58 @@ export function useDeleteForm() {
     mutationFn: (id: string) => formsApi.delete(id),
     onMutate: async (id) => {
       await queryClient.cancelQueries({ queryKey: ['forms'] });
-      const previous = queryClient.getQueryData<any[]>(['forms']);
-      queryClient.setQueryData<any[]>(['forms'], (old) => old?.filter(f => f.id !== id) ?? []);
-      return { previous };
+      await queryClient.cancelQueries({ queryKey: ['forms_infinite'] });
+      const previousQueries = queryClient.getQueriesData<any[]>({ queryKey: ['forms'] });
+      const previousInfinite = queryClient.getQueriesData<InfiniteData<FormsListPageData>>({
+        queryKey: ['forms_infinite'],
+      });
+      queryClient.setQueriesData<any[]>({ queryKey: ['forms'] }, (old) =>
+        old?.filter(f => f.id !== id) ?? []
+      );
+      queryClient.setQueriesData<InfiniteData<FormsListPageData>>(
+        { queryKey: ['forms_infinite'] },
+        (old) => mapInfiniteFormsPage(old, (items) => items.filter(f => f.id !== id))
+      );
+      return { previousQueries, previousInfinite };
     },
     onError: (_err, _id, context: any) => {
-      if (context?.previous) queryClient.setQueryData(['forms'], context.previous);
+      if (context?.previousQueries) {
+        context.previousQueries.forEach(([key, data]: any) => {
+          queryClient.setQueryData(key, data);
+        });
+      }
+      if (context?.previousInfinite) {
+        context.previousInfinite.forEach(([key, data]: any) => {
+          queryClient.setQueryData(key, data);
+        });
+      }
       toast.error('Failed to delete form — reverted.');
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['forms'] });
+      queryClient.invalidateQueries({ queryKey: ['forms_infinite'] });
       queryClient.invalidateQueries({ queryKey: ['deleted_forms'] });
+      queryClient.invalidateQueries({ queryKey: ['deleted_forms_infinite'] });
       toast.success('Form moved to bin');
-      navigate('/forms');
+      if (window.location.pathname !== '/forms') {
+        navigate('/forms');
+      }
+    },
+  });
+}
+
+export function useDuplicateForm() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (id: string) => formsApi.duplicate(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['forms'] });
+      queryClient.invalidateQueries({ queryKey: ['forms_infinite'] });
+      toast.success('Form duplicated');
+    },
+    onError: () => {
+      toast.error('Failed to duplicate form');
     },
   });
 }
@@ -179,7 +313,9 @@ export function useRestoreForm() {
     mutationFn: (id: string) => formsApi.restore(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['forms'] });
+      queryClient.invalidateQueries({ queryKey: ['forms_infinite'] });
       queryClient.invalidateQueries({ queryKey: ['deleted_forms'] });
+      queryClient.invalidateQueries({ queryKey: ['deleted_forms_infinite'] });
       toast.success('Form restored');
     },
     onError: () => {
@@ -215,6 +351,7 @@ export function useCreateField(formId: string) {
         is_required: data.is_required ?? false,
         options: data.options ?? null,
         allow_other: data.allow_other ?? false,
+        date_config: data.date_config ?? null,
       };
 
       queryClient.setQueryData<Form>(['form', formId], (old) => {
@@ -247,8 +384,13 @@ export function useUpdateField(formId: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ fieldId, data }: { fieldId: string; data: Partial<FormField> }) =>
-      formsApi.updateField(formId, fieldId, data),
+    mutationFn: ({ fieldId, data }: { fieldId: string; data: Partial<FormField> }) => {
+      // Never send a PATCH for a temp ID — the field doesn't exist on the server yet
+      if (isTempId(fieldId)) {
+        return Promise.resolve(data as FormField);
+      }
+      return formsApi.updateField(formId, fieldId, data);
+    },
     onMutate: async ({ fieldId, data }) => {
       // Never send a PATCH for a temp ID — the field doesn't exist on the server yet
       if (isTempId(fieldId)) return;
@@ -258,9 +400,10 @@ export function useUpdateField(formId: string) {
       queryClient.setQueryData<Form>(['form', formId], old => patchField(old, fieldId, data));
       return { previous };
     },
-    onError: (_err, _vars, context: any) => {
+    onError: (err: any, _vars, context: any) => {
       if (context?.previous) queryClient.setQueryData(['form', formId], context.previous);
-      toast.error('Could not save — reverted.');
+      const serverMsg = err?.response?.data?.message || err?.response?.data?.detail;
+      toast.error(typeof serverMsg === 'string' ? serverMsg : 'Could not save — reverted.');
     },
     // No onSuccess needed: optimistic state already matches server confirmation
   });
@@ -300,15 +443,31 @@ export function useReorderFields(formId: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (fieldIds: string[]) => formsApi.reorderFields(formId, fieldIds),
-    onMutate: async (fieldIds) => {
+    mutationFn: (payload: string[] | { fieldIds: string[]; pageUpdates?: Record<string, number> }) => {
+      if (Array.isArray(payload)) {
+        return formsApi.reorderFields(formId, payload);
+      }
+      return formsApi.reorderFields(formId, payload.fieldIds, payload.pageUpdates);
+    },
+    onMutate: async (payload) => {
       await queryClient.cancelQueries({ queryKey: ['form', formId] });
       const previous = queryClient.getQueryData<Form>(['form', formId]);
+
+      const fieldIds = Array.isArray(payload) ? payload : payload.fieldIds;
+      const pageUpdates = Array.isArray(payload) ? undefined : payload.pageUpdates;
 
       if (previous) {
         const fieldMap = Object.fromEntries(previous.fields.map(f => [f.id, f]));
         const reordered = fieldIds
-          .map((id, idx) => fieldMap[id] ? { ...fieldMap[id], order: idx } : null)
+          .map((id, idx) => {
+            const existing = fieldMap[id];
+            if (!existing) return null;
+            return {
+              ...existing,
+              order: idx,
+              page: pageUpdates && id in pageUpdates ? pageUpdates[id] : existing.page,
+            };
+          })
           .filter(Boolean) as FormField[];
         queryClient.setQueryData<Form>(['form', formId], { ...previous, fields: reordered });
       }
@@ -332,8 +491,13 @@ export function useUploadFormLogo(formId: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ file }: { file: File; objectUrl: string }) =>
-      formsApi.uploadLogo(formId, file),
+    mutationFn: async ({ file }: { file: File; objectUrl: string }) => {
+      const result = await formsApi.uploadLogo(formId, file);
+      if (result.url) {
+        await formsApi.update(formId, { logo_url: result.url });
+      }
+      return result;
+    },
     onMutate: async ({ objectUrl }) => {
       await queryClient.cancelQueries({ queryKey: ['form', formId] });
       const previous = queryClient.getQueryData<Form>(['form', formId]);
@@ -354,13 +518,43 @@ export function useUploadFormLogo(formId: string) {
         if (!old) return old;
         return { ...old, logo_url: result.url ?? old.logo_url };
       });
-      // Persist to DB (fire-and-forget; builder already shows the right URL)
-      formsApi.update(formId, { logo_url: result.url });
+    },
+    onSettled: (_data, _err, vars) => {
+      if (vars?.objectUrl?.startsWith('blob:')) {
+        URL.revokeObjectURL(vars.objectUrl);
+      }
     },
   });
 }
 
 // ─── Response mutations ───────────────────────────────────────────────────────
+
+function removeResponsesFromCache(old: FormResponseItem[] | FormResponsesPage | undefined, ids: Set<string>) {
+  if (!old) return old;
+  if (Array.isArray(old)) {
+    return old.filter(r => !ids.has(r.id));
+  }
+  const nextItems = old.items.filter(r => !ids.has(r.id));
+  const removedCount = old.items.length - nextItems.length;
+  return {
+    items: nextItems,
+    total: Math.max(0, old.total - removedCount),
+  };
+}
+
+function updateResponseInCache(
+  old: FormResponseItem[] | FormResponsesPage | undefined,
+  updater: (resp: FormResponseItem) => FormResponseItem
+) {
+  if (!old) return old;
+  if (Array.isArray(old)) {
+    return old.map(updater);
+  }
+  return {
+    ...old,
+    items: old.items.map(updater),
+  };
+}
 
 export function useDeleteResponse(formId: string) {
   const queryClient = useQueryClient();
@@ -378,14 +572,12 @@ export function useDeleteResponse(formId: string) {
         data: query.state.data,
       }));
 
-      // Optimistically remove from all matching caches
+      const ids = new Set([responseId]);
       matchingQueries.forEach(query => {
-        queryClient.setQueryData(query.queryKey, (old: FormResponseItem[] | undefined) => {
-          return old?.filter(r => r.id !== responseId) ?? [];
-        });
+        queryClient.setQueryData(query.queryKey, (old: FormResponseItem[] | FormResponsesPage | undefined) =>
+          removeResponsesFromCache(old, ids)
+        );
       });
-
-      queryClient.invalidateQueries({ queryKey: ['form_summary', formId] });
 
       return { previousQueries };
     },
@@ -396,6 +588,11 @@ export function useDeleteResponse(formId: string) {
         });
       }
       toast.error('Could not delete response — reverted.');
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['form_summary', formId] });
+      queryClient.invalidateQueries({ queryKey: ['form', formId] });
+      queryClient.invalidateQueries({ queryKey: ['form_responses', formId] });
     },
   });
 }
@@ -417,14 +614,11 @@ export function useBulkDeleteResponses(formId: string) {
         data: query.state.data,
       }));
 
-      // Optimistically remove from all matching caches
       matchingQueries.forEach(query => {
-        queryClient.setQueryData(query.queryKey, (old: FormResponseItem[] | undefined) => {
-          return old?.filter(r => !responseIdsSet.has(r.id)) ?? [];
-        });
+        queryClient.setQueryData(query.queryKey, (old: FormResponseItem[] | FormResponsesPage | undefined) =>
+          removeResponsesFromCache(old, responseIdsSet)
+        );
       });
-
-      queryClient.invalidateQueries({ queryKey: ['form_summary', formId] });
 
       return { previousQueries };
     },
@@ -435,6 +629,11 @@ export function useBulkDeleteResponses(formId: string) {
         });
       }
       toast.error('Could not delete responses — reverted.');
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['form_summary', formId] });
+      queryClient.invalidateQueries({ queryKey: ['form', formId] });
+      queryClient.invalidateQueries({ queryKey: ['form_responses', formId] });
     },
   });
 }
@@ -456,11 +655,9 @@ export function useEditResponse(formId: string) {
         data: query.state.data,
       }));
 
-      // Optimistically edit all matching caches
       matchingQueries.forEach(query => {
-        queryClient.setQueryData(query.queryKey, (old: FormResponseItem[] | undefined) => {
-          if (!old) return old;
-          return old.map(resp => {
+        queryClient.setQueryData(query.queryKey, (old: FormResponseItem[] | FormResponsesPage | undefined) =>
+          updateResponseInCache(old, (resp) => {
             if (resp.id !== responseId) return resp;
 
             const updatedAnswers = [...resp.answers];
@@ -473,8 +670,8 @@ export function useEditResponse(formId: string) {
               }
             }
             return { ...resp, answers: updatedAnswers };
-          });
-        });
+          })
+        );
       });
 
       return { previousQueries };
@@ -491,12 +688,10 @@ export function useEditResponse(formId: string) {
       const queryCache = queryClient.getQueryCache();
       const matchingQueries = queryCache.findAll({ queryKey: ['form_responses', formId] });
 
-      // Update all matching caches with authoritative server response
       matchingQueries.forEach(query => {
-        queryClient.setQueryData(query.queryKey, (old: FormResponseItem[] | undefined) => {
-          if (!old) return old;
-          return old.map(r => (r.id === updatedResponse.id ? updatedResponse : r));
-        });
+        queryClient.setQueryData(query.queryKey, (old: FormResponseItem[] | FormResponsesPage | undefined) =>
+          updateResponseInCache(old, (r) => (r.id === updatedResponse.id ? updatedResponse : r))
+        );
       });
 
       queryClient.invalidateQueries({ queryKey: ['form_summary', formId] });

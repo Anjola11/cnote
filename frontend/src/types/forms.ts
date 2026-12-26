@@ -26,8 +26,8 @@ export interface FormField {
   allow_other: boolean;
   date_config?: {
     include_year: boolean;
-    min_date?: string;
-    max_date?: string;
+    min_date?: string | null;
+    max_date?: string | null;
   } | null;
 }
 
@@ -80,6 +80,8 @@ export interface ResponseSummaryField {
   type: string;
   tally: Record<string, number> | null;
   text_count: number | null;
+  total_responses?: number;
+  answered_count?: number;
 }
 
 // ─── Public form ───────────────────────────────────────────────────────────
@@ -92,4 +94,8 @@ export interface PublicForm {
   background_config: FormBackgroundConfig;
   layout_type: FormLayoutType;
   fields: FormField[];
+  is_accepting?: boolean;
+  closed_reason?: string | null;
+  closes_at?: string | null;
+  is_preview?: boolean;
 }

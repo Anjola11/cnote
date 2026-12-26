@@ -33,11 +33,11 @@
   background: var(--bg-card);
   border-bottom: 1px solid var(--border);
   position: sticky;
-  top: 0;
+  top: 56px;
   z-index: 40;
 }
 @media (min-width: 1024px) {
-  .form-builder-topbar { padding: 12px 24px; }
+  .form-builder-topbar { top: 0; padding: 12px 24px; }
 }
 
 .form-builder-back {
@@ -78,8 +78,8 @@
 .form-builder-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 7px 14px;
+  gap: 8px;
+  padding: 8px 12px;
   border-radius: var(--radius-sm);
   font-size: 13px;
   font-weight: 500;
@@ -87,7 +87,11 @@
   cursor: pointer;
   border: none;
   text-decoration: none;
-  transition: all 0.15s;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+.form-builder-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .form-builder-btn--primary {
   background: var(--accent);
@@ -110,9 +114,63 @@
   color: var(--text-primary);
 }
 
-/* Hide the preview text on mobile, keep icon */
+/* Hide only Preview label text on mobile; keep Publish text readable */
 @media (max-width: 639px) {
-  .form-builder-btn span { display: none; }
+  .form-builder-btn--preview span { display: none; }
+  .form-builder-save-pill { display: none; }
+}
+
+.form-builder-save-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.form-builder-published-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 10%, transparent);
+  white-space: nowrap;
+}
+
+.form-builder-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 12px;
+  padding: 80px 20px;
+}
+.form-builder-error i {
+  font-size: 40px;
+  color: var(--danger);
+}
+.form-builder-error h2 {
+  font-family: var(--font-heading);
+  font-size: 20px;
+  color: var(--text-primary);
+  margin: 0;
+}
+.form-builder-error p {
+  font-size: 14px;
+  color: var(--text-secondary);
+  max-width: 340px;
+}
+.form-builder-error__actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
 }
 
 .form-builder-settings-toggle {
@@ -285,11 +343,9 @@
 }
 
 .field-card__label {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
 }
 
 .field-card__input {
@@ -391,6 +447,96 @@
   border-top: 1px solid var(--border);
 }
 
+.field-card__footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.field-card__icon-btn {
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  padding: 4px 8px;
+  cursor: pointer;
+  font-size: 13px;
+  transition: all 0.15s;
+}
+.field-card__icon-btn:hover {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border-color: var(--border);
+}
+
+.field-card__date-cfg {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+}
+.field-card__date-grid {
+  display: grid;
+  gap: 10px;
+}
+.field-card__date-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.field-card__date-sublabel {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.field-card__clear-link {
+  background: none;
+  border: none;
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 0;
+}
+.field-card__clear-link:hover { text-decoration: underline; }
+.field-card__date-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.form-builder-settings__swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.form-builder-settings__swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.form-builder-settings__swatch:hover {
+  transform: scale(1.08);
+}
+.form-builder-settings__swatch--active {
+  box-shadow: 0 0 0 2px var(--bg-secondary), 0 0 0 4px var(--accent);
+}
+.form-builder-settings__color-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.form-builder-settings__hex {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
 .field-card__delete-btn {
   color: var(--danger);
   background: transparent;
@@ -430,12 +576,10 @@
 
 .form-add-field__label {
   display: block;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  margin-bottom: 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  margin-bottom: 12px;
 }
 
 .form-add-field__btns {
@@ -468,58 +612,97 @@
 
 /* ── Settings sidebar ──────────────────────────────────────────────────────── */
 .form-builder-settings {
-  width: 320px;
+  width: min(320px, 88vw);
   flex-shrink: 0;
   background: var(--bg-secondary);
   border-left: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  overflow-y: auto;
   position: fixed;
-  right: -340px;
   top: 0;
+  right: 0;
+  bottom: 0;
   height: 100vh;
-  z-index: 60;
-  transition: right 0.3s ease;
-  padding-top: 60px;
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+  z-index: 1100;
+  padding-top: 0;
+  transform: translateX(100%);
+  visibility: hidden;
+  pointer-events: none;
+  box-shadow: var(--shadow-lg);
+  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), visibility 0.25s;
 }
 .form-builder-settings--open {
-  right: 0;
+  transform: translateX(0);
+  visibility: visible;
+  pointer-events: auto;
 }
 @media (min-width: 1200px) {
   .form-builder-settings {
     position: sticky;
     top: 0;
     right: auto;
+    bottom: auto;
+    width: 320px;
     height: 100vh;
-    padding-top: 0;
+    max-height: 100vh;
+    z-index: 20;
+    transform: none;
+    visibility: visible;
+    pointer-events: auto;
+    box-shadow: none;
   }
 }
 
 .form-builder-settings__header {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 16px 20px;
   border-bottom: 1px solid var(--border);
-  font-size: 13px;
+  background: var(--bg-secondary);
+  font-size: 14px;
   font-weight: 600;
   color: var(--text-primary);
 }
 .form-builder-settings__close {
   color: var(--text-muted);
-  font-size: 15px;
+  font-size: 16px;
   cursor: pointer;
   background: transparent;
   border: none;
-  padding: 4px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
 }
-.form-builder-settings__close:hover { color: var(--text-primary); }
+.form-builder-settings__close:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+.form-builder-settings__close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 @media (min-width: 1200px) {
   .form-builder-settings__close { display: none; }
 }
 
+.form-builder-settings__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: calc(32px + env(safe-area-inset-bottom));
+}
+
 .form-builder-settings__section {
+  flex-shrink: 0;
   padding: 16px 20px;
   border-bottom: 1px solid var(--border);
   display: flex;
@@ -528,11 +711,9 @@
 }
 
 .form-builder-settings__label {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
 }
 
 .form-builder-settings__logo-preview {
@@ -649,7 +830,7 @@
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.4);
-  z-index: 55;
+  z-index: 1050;
 }
 @media (min-width: 1200px) {
   .form-builder-overlay { display: none; }
@@ -684,7 +865,7 @@
 
 .form-builder-page-title {
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--text-primary);
   display: flex;
   align-items: center;

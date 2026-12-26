@@ -1,20 +1,13 @@
 import { useTheme } from '../../hooks/useTheme';
-import { useAuth } from '../../context/AuthContext';
-import { preferencesApi } from '../../services/api';
 import type { Theme } from '../../types';
 import './ThemeToggle.css';
 
-export default function ThemeToggle() {
-  const { theme, setTheme } = useTheme();
-  const { user } = useAuth();
+interface ThemeToggleProps {
+  compact?: boolean;
+}
 
-  const handleThemeChange = (newTheme: Theme) => {
-    setTheme(newTheme);
-    localStorage.setItem('cnote-theme', newTheme);
-    if (user) {
-      preferencesApi.update('theme', newTheme).catch(() => {});
-    }
-  };
+export default function ThemeToggle({ compact = false }: ThemeToggleProps) {
+  const { theme, setTheme } = useTheme();
 
   const getTranslateX = () => {
     if (theme === 'system') return 'calc(100% + 4px)';
@@ -29,22 +22,33 @@ export default function ThemeToggle() {
   ];
 
   return (
-    <div className="segmented-control">
-      <div 
-        className="segmented-control__thumb" 
-        style={{ transform: `translateX(${getTranslateX()})` }} 
+    <div
+      className={`segmented-control ${compact ? 'segmented-control--compact' : ''}`}
+      role="radiogroup"
+      aria-label="Color theme"
+    >
+      <div
+        className="segmented-control__thumb"
+        style={{ transform: `translateX(${getTranslateX()})` }}
+        aria-hidden="true"
       />
-      {options.map((opt) => (
-        <button
-          key={opt.value}
-          type="button"
-          className={`segmented-control__option ${theme === opt.value ? 'segmented-control__option--active' : ''}`}
-          onClick={() => handleThemeChange(opt.value)}
-          aria-label={opt.label}
-        >
-          <i className={`fa-solid ${opt.icon}`} />
-        </button>
-      ))}
+      {options.map((opt) => {
+        const active = theme === opt.value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            className={`segmented-control__option ${active ? 'segmented-control__option--active' : ''}`}
+            onClick={() => setTheme(opt.value)}
+            aria-label={`${opt.label} theme`}
+            title={opt.label}
+          >
+            <i className={`fa-solid ${opt.icon}`} aria-hidden="true" />
+          </button>
+        );
+      })}
     </div>
   );
 }

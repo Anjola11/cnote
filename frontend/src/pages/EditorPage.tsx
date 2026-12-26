@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
-import { get } from 'idb-keyval';
+import { get, del } from 'idb-keyval';
 import { formatDistanceToNow } from 'date-fns';
 import Navbar from '../components/layout/Navbar';
 import Badge from '../components/ui/Badge';
@@ -12,21 +12,34 @@ import RichEditor from '../components/editor/RichEditor';
 import Switch from '../components/ui/Switch';
 import SaveStatusIndicator from '../components/editor/SaveStatus';
 import OfflineBanner from '../components/editor/OfflineBanner';
-import { useNote, usePatchNote, useDeleteNote, useShareNote } from '../hooks/useNotes';
-import { useAutoSave } from '../hooks/useAutoSave';
+import {
+  useNote,
+  usePatchNote,
+  useUpdateNoteCategory,
+  useDeleteNote,
+  useShareNote,
+} from '../hooks/useNotes';
+import { useAutoSave, type LocalNoteDraft } from '../hooks/useAutoSave';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { useLoader } from '../context/LoaderContext';
 import { useThemeContext } from '../context/ThemeContext';
 import { adaptEditorColors } from '../utils/colorAdaptation';
 import toast from 'react-hot-toast';
-import type { SaveStatus, Category } from '../types';
+import { CATEGORY_OPTIONS, type SaveStatus, type Category } from '../types';
 import type { Editor } from '@tiptap/react';
 import './EditorPage.css';
 
+// Wrapper keyed by note ID so switching notes cleanly resets all editor & auto-save state
 export default function EditorPage() {
   const { id } = useParams<{ id: string }>();
-  const { data: note, isLoading } = useNote(id!);
+  if (!id) return null;
+  return <EditorPageInner key={id} id={id} />;
+}
+
+function EditorPageInner({ id }: { id: string }) {
+  const { data: note, isLoading, isError, refetch } = useNote(id);
   const { mutate: mutatePatchNote } = usePatchNote();
+  const updateCategory = useUpdateNoteCategory();
   const deleteNote = useDeleteNote();
   const { setIsLoading } = useLoader();
 
@@ -36,21 +49,21 @@ export default function EditorPage() {
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
-  const [isEditing, setIsEditing] = useState(() => {
-    return location.state?.isNew === true;
-  });
+  const [isEditing, setIsEditing] = useState(() => location.state?.isNew === true);
   const [editorInstance, setEditorInstance] = useState<Editor | null>(null);
   const titleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingTitleRef = useRef<string | null>(null);
   const titleInitialized = useRef(false);
+  const isDeletingRef = useRef(false);
 
-  // Issue 3: Offline detection & API failure lock
   const isOnline = useOnlineStatus();
-  const isEffectivelyOnline = isOnline && saveStatus !== 'circuit-open';
-  const wasOnlineRef = useRef(isEffectivelyOnline);
+  const isConflict = saveStatus === 'conflict';
+  const showBanner = isEditing && (isConflict || !isOnline || saveStatus === 'circuit-open');
+  const wasOnlineRef = useRef(isOnline);
 
-  // Issue 5: Dark mode color adaptation
   const { isDark } = useThemeContext();
   const colorAdaptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -58,62 +71,106 @@ export default function EditorPage() {
     if (note && !titleInitialized.current) {
       setTitle(note.title || '');
       titleInitialized.current = true;
-      
-      // Check IDB for unsaved local content
-      get(`note-${id}`).then((localContent) => {
-        if (localContent && JSON.stringify(localContent) !== JSON.stringify(note.content)) {
-          setInitialContent(localContent as object);
-          setContent(localContent as object); // Trigger auto-save to sync local changes
-        } else {
+
+      get<LocalNoteDraft | object>(`note-${id}`)
+        .then((stored) => {
+          if (!stored) {
+            setInitialContent(note.content);
+            return;
+          }
+
+          const isVersioned =
+            typeof stored === 'object' &&
+            'content' in stored &&
+            'version' in stored &&
+            typeof (stored as LocalNoteDraft).version === 'number';
+
+          if (!isVersioned) {
+            del(`note-${id}`).catch(() => {});
+            setInitialContent(note.content);
+            return;
+          }
+
+          const draft = stored as LocalNoteDraft;
+          const serverVersion = note.version ?? 0;
+          if (draft.version >= serverVersion && JSON.stringify(draft.content) !== JSON.stringify(note.content)) {
+            setInitialContent(draft.content);
+            setContent(draft.content);
+          } else {
+            del(`note-${id}`).catch(() => {});
+            setInitialContent(note.content);
+          }
+        })
+        .catch(() => {
           setInitialContent(note.content);
-        }
-      }).catch(() => {
-        setInitialContent(note.content);
-      });
+        });
     }
   }, [note, id]);
 
   useEffect(() => {
-    if (!isLoading && note && initialContent) {
+    if ((!isLoading && note && initialContent) || isError) {
       setIsLoading(false);
     }
-  }, [isLoading, note, initialContent, setIsLoading]);
-
-  useAutoSave(id!, content, setSaveStatus, isEditing, note?.version);
-
-  const handleTitleChange = useCallback((newTitle: string) => {
-    if (!isEditing) return;
-    setTitle(newTitle);
-    if (titleTimerRef.current) clearTimeout(titleTimerRef.current);
-    titleTimerRef.current = setTimeout(() => {
-      mutatePatchNote({ id: id!, data: { title: newTitle } as any });
-    }, 800);
-  }, [id, mutatePatchNote, isEditing]);
+  }, [isLoading, note, initialContent, isError, setIsLoading]);
 
   useEffect(() => {
     return () => {
-      if (titleTimerRef.current) clearTimeout(titleTimerRef.current);
+      setIsLoading(false);
     };
-  }, []);
+  }, [setIsLoading]);
+
+  const { retry, cancelPending } = useAutoSave(id, content, setSaveStatus, isEditing, note?.version);
+
+  const flushPendingTitle = useCallback(() => {
+    if (titleTimerRef.current) {
+      clearTimeout(titleTimerRef.current);
+      titleTimerRef.current = null;
+    }
+    if (isDeletingRef.current) {
+      pendingTitleRef.current = null;
+      return;
+    }
+    if (pendingTitleRef.current !== null) {
+      const nextTitle = pendingTitleRef.current;
+      pendingTitleRef.current = null;
+      mutatePatchNote({ id, data: { title: nextTitle } as any });
+    }
+  }, [id, mutatePatchNote]);
+
+  const handleTitleChange = useCallback(
+    (newTitle: string) => {
+      if (!isEditing) return;
+      setTitle(newTitle);
+      pendingTitleRef.current = newTitle;
+      if (titleTimerRef.current) clearTimeout(titleTimerRef.current);
+      titleTimerRef.current = setTimeout(() => {
+        pendingTitleRef.current = null;
+        if (!isDeletingRef.current) {
+          mutatePatchNote({ id, data: { title: newTitle } as any });
+        }
+      }, 800);
+    },
+    [id, mutatePatchNote, isEditing]
+  );
+
+  useEffect(() => {
+    return () => {
+      flushPendingTitle();
+    };
+  }, [flushPendingTitle]);
 
   const handleEditorReady = useCallback((editor: Editor) => {
     setEditorInstance(editor);
   }, []);
 
-  /* Issue 3: Offline → Online transition: show toast.
-   * NOTE: If the auto-save debounce was in-flight when going offline,
-   * it may have been lost. The auto-save hook should ideally cancel
-   * pending saves on offline and re-queue on reconnect — deferred. */
   useEffect(() => {
-    if (isEffectivelyOnline && !wasOnlineRef.current && isEditing) {
-      toast.success('Back online — editing resumed.', { duration: 3000, id: 'connectivity' });
+    if (isOnline && !wasOnlineRef.current && isEditing && !isConflict) {
+      toast.success('Back online — syncing changes.', { duration: 3000, id: 'connectivity' });
+      retry();
     }
-    wasOnlineRef.current = isEffectivelyOnline;
-  }, [isEffectivelyOnline, isEditing]);
+    wasOnlineRef.current = isOnline;
+  }, [isOnline, isEditing, isConflict, retry]);
 
-  /* Issue 5: Adapt inline-colored text for dark mode.
-   * On theme change, run a full DOM walk immediately.
-   * On editor content updates, debounce at 200ms to avoid perf issues. */
   useEffect(() => {
     if (editorInstance) {
       adaptEditorColors(editorInstance.view.dom, isDark);
@@ -122,7 +179,6 @@ export default function EditorPage() {
 
   useEffect(() => {
     if (!editorInstance || !isDark) return;
-    // Debounced re-adaptation when content changes in dark mode
     colorAdaptTimerRef.current = setTimeout(() => {
       adaptEditorColors(editorInstance.view.dom, true);
     }, 200);
@@ -131,40 +187,95 @@ export default function EditorPage() {
     };
   }, [content, editorInstance, isDark]);
 
+  const handleBack = () => {
+    flushPendingTitle();
+    if (window.history.length > 2) {
+      navigate(-1);
+    } else {
+      navigate('/feed');
+    }
+  };
 
   const handleDelete = () => {
+    isDeletingRef.current = true;
+    if (titleTimerRef.current) {
+      clearTimeout(titleTimerRef.current);
+      titleTimerRef.current = null;
+    }
+    pendingTitleRef.current = null;
+    cancelPending();
     setShowDeleteModal(false);
-    deleteNote.mutate(id!);
+    deleteNote.mutate(id);
+  };
+
+  const handleCopyLocalText = async () => {
+    const text = editorInstance?.getText() || '';
+    if (!text.trim()) {
+      toast('Nothing to copy');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success('Copied your text to clipboard');
+    } catch {
+      toast.error('Could not copy text');
+    }
   };
 
   const shareNote = useShareNote();
 
   const handleShareToggle = async (isPublic: boolean) => {
     try {
-      await shareNote.mutateAsync({ id: id!, is_public: isPublic });
-      if (isPublic) {
-        toast.success('Note is now public.');
-      } else {
-        toast.success('Note is now private.');
-      }
+      await shareNote.mutateAsync({ id, is_public: isPublic });
+      toast.success(isPublic ? 'Note is now public' : 'Note is now private');
     } catch {
       toast.error('Failed to update share settings.');
     }
   };
 
-  const copyShareLink = () => {
-    if (note?.share_token) {
-      const link = `${window.location.origin}/public/note/${note.share_token}`;
-      navigator.clipboard.writeText(link);
-      toast.success('Link copied to clipboard!');
+  const copyShareLink = async () => {
+    if (!note?.share_token) return;
+    const link = `${window.location.origin}/public/note/${note.share_token}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopiedLink(true);
+      toast.success('Link copied to clipboard');
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      toast.error('Could not copy link');
     }
   };
+
+  if (isError) {
+    return (
+      <div className="editor-page">
+        <Navbar isEditor />
+        <main className="editor-page__main" style={{ textAlign: 'center', paddingTop: '96px' }}>
+          <h1 className="editor-page__title" style={{ marginBottom: '12px' }}>Unable to load note</h1>
+          <p style={{ color: 'var(--text-secondary)', marginBottom: '24px' }}>
+            This note may have been removed or could not be reached.
+          </p>
+          <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
+            <Button variant="ghost" onClick={() => navigate('/feed')}>Back to notes</Button>
+            <Button variant="primary" onClick={() => refetch()}>Retry</Button>
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   if (isLoading || !note || !initialContent) {
     return <CnoteLoader message="Loading note..." />;
   }
 
   const lastSaved = formatDistanceToNow(new Date(note.updated_at), { addSuffix: true });
+  const liveWordCount = editorInstance
+    ? (() => {
+        const txt = editorInstance.getText().trim();
+        return txt ? txt.split(/\s+/).length : 0;
+      })()
+    : (note.word_count ?? 0);
+  const readTime = Math.max(1, Math.ceil(liveWordCount / 200));
 
   return (
     <div className="editor-page">
@@ -175,19 +286,31 @@ export default function EditorPage() {
           variant="ghost"
           size="sm"
           icon="fa-solid fa-arrow-left"
-          onClick={() => navigate(-1)}
+          onClick={handleBack}
           aria-label="Go back"
         />
         <div className="editor-page__actions-right">
-          {isEditing && <SaveStatusIndicator status={saveStatus} />}
-          {!isEditing && (
+          {isEditing && <SaveStatusIndicator status={saveStatus} onRetry={retry} />}
+          {!isEditing ? (
             <Button
               variant="secondary"
               size="sm"
               icon="fa-solid fa-pen"
               onClick={() => setIsEditing(true)}
             >
-              Edit Note
+              Edit note
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="fa-solid fa-check"
+              onClick={() => {
+                flushPendingTitle();
+                setIsEditing(false);
+              }}
+            >
+              Done
             </Button>
           )}
 
@@ -220,12 +343,35 @@ export default function EditorPage() {
           className="editor-page__title"
           value={title}
           onChange={e => handleTitleChange(e.target.value)}
+          onBlur={flushPendingTitle}
           placeholder="Untitled"
-          readOnly={!isEditing}
+          readOnly={!isEditing || isConflict}
         />
 
         <div className="editor-page__meta">
-          <Badge category={note.category as Category} />
+          {isEditing ? (
+            <select
+              className="editor-page__category-select"
+              aria-label="Note category"
+              value={note.category}
+              disabled={updateCategory.isPending}
+              onChange={(e) =>
+                updateCategory.mutate({ id, category: e.target.value as Category })
+              }
+            >
+              {CATEGORY_OPTIONS.map(opt => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.title}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <Badge category={note.category as Category} />
+          )}
+          <span className="editor-page__meta-dot">·</span>
+          <span className="editor-page__meta-saved">
+            {liveWordCount} word{liveWordCount !== 1 ? 's' : ''} · {readTime} min read
+          </span>
           <span className="editor-page__meta-dot">·</span>
           <span className="editor-page__meta-saved">Saved {lastSaved}</span>
         </div>
@@ -233,8 +379,8 @@ export default function EditorPage() {
         {isEditing && (
           <Toolbar
             editor={editorInstance}
-            noteId={id!}
-            disabled={!isEffectivelyOnline}
+            noteId={id}
+            disabled={isConflict}
           />
         )}
 
@@ -242,28 +388,29 @@ export default function EditorPage() {
           content={initialContent}
           onUpdate={setContent}
           onEditorReady={handleEditorReady}
-          editable={isEditing && isEffectivelyOnline}
+          editable={isEditing && !isConflict}
         />
       </main>
 
-      {/* Issue 3: Offline lock overlay */}
-      {!isEffectivelyOnline && isEditing && <OfflineBanner />}
+      {showBanner && (
+        <OfflineBanner
+          mode={isConflict ? 'conflict' : 'offline'}
+          onRetry={retry}
+          onReload={() => window.location.reload()}
+          onCopyText={handleCopyLocalText}
+        />
+      )}
 
       <Modal
         isOpen={showDeleteModal}
         onClose={() => setShowDeleteModal(false)}
-        title="Delete this entry?"
+        title="Move note to bin?"
       >
         <p className="editor-page__delete-modal-text">
-          This cannot be undone. The note and all its content will be permanently deleted.
+          You can restore this note from the bin within 30 days.
         </p>
         <div className="editor-page__delete-modal-actions">
-          <Button
-            variant="ghost"
-            size="md"
-            type="button"
-            onClick={() => setShowDeleteModal(false)}
-          >
+          <Button variant="ghost" size="md" type="button" onClick={() => setShowDeleteModal(false)}>
             Cancel
           </Button>
           <Button
@@ -273,7 +420,7 @@ export default function EditorPage() {
             onClick={handleDelete}
             loading={deleteNote.isPending}
           >
-            Delete
+            Move to bin
           </Button>
         </div>
       </Modal>
@@ -285,32 +432,40 @@ export default function EditorPage() {
       >
         <div className="editor-page__share-modal">
           <p className="editor-page__share-modal-text">
-            Making this note public will generate a link anyone can use to read it. 
-            They will not be able to edit your content.
+            Making this note public creates an unlisted link anyone can use to read it.
+            Shared notes are hidden from search engines and remain read-only.
           </p>
-          
+
           <div className="editor-page__share-toggle-container">
             <Switch
               checked={note.is_public}
               onChange={handleShareToggle}
               disabled={shareNote.isPending}
-              label={note.is_public ? 'Public Access' : 'Private Access'}
+              label={note.is_public ? 'Public access' : 'Private access'}
               id="share-toggle"
             />
           </div>
 
+          {note.is_public && (
+            <p className="editor-page__share-warning">
+              <i className="fa-solid fa-circle-info" /> Turning off public access will immediately break any previously shared link.
+            </p>
+          )}
+
           {note.is_public && note.share_token && (
             <div className="editor-page__share-link-section">
-              <label className="editor-page__share-link-label">Public Link</label>
+              <label className="editor-page__share-link-label" htmlFor="share-link-input">Public link</label>
               <div className="editor-page__share-link-group">
-                <input 
-                  type="text" 
-                  readOnly 
+                <input
+                  id="share-link-input"
+                  type="text"
+                  readOnly
                   className="editor-page__share-link-input"
                   value={`${window.location.origin}/public/note/${note.share_token}`}
                 />
                 <Button variant="primary" size="sm" onClick={copyShareLink}>
-                  <i className="fa-solid fa-copy" style={{ marginRight: '6px' }} /> Copy
+                  <i className={`fa-solid ${copiedLink ? 'fa-check' : 'fa-copy'}`} style={{ marginRight: '6px' }} />
+                  {copiedLink ? 'Copied' : 'Copy'}
                 </Button>
               </div>
             </div>
@@ -321,7 +476,6 @@ export default function EditorPage() {
           </div>
         </div>
       </Modal>
-
     </div>
   );
 }

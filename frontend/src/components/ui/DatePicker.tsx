@@ -1,70 +1,104 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import './DatePicker.css';
 
 interface DatePickerProps {
+  id?: string;
+  ariaLabelledBy?: string;
   includeYear: boolean;
-  minDate?: string; // "YYYY-MM-DD" or "--MM-DD"
-  maxDate?: string; // "YYYY-MM-DD" or "--MM-DD"
-  value?: string;    // "YYYY-MM-DD" or "--MM-DD"
+  minDate?: string | null; // "YYYY-MM-DD" or "--MM-DD"
+  maxDate?: string | null; // "YYYY-MM-DD" or "--MM-DD"
+  value?: string;          // "YYYY-MM-DD" or "--MM-DD"
   onChange: (value: string) => void;
   error?: boolean;
+  compact?: boolean;
+  surface?: 'default' | 'light';
 }
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December'
+  'July', 'August', 'September', 'October', 'November', 'December',
 ];
 
+function stripLeadingZero(s?: string): string {
+  if (!s) return '';
+  const n = parseInt(s, 10);
+  return isNaN(n) ? '' : String(n);
+}
+
+function parseDateParts(value: string | undefined, includeYear: boolean) {
+  if (!value) return { year: '', month: '', day: '' };
+  if (value.startsWith('--')) {
+    const parts = value.split('-');
+    return {
+      year: '',
+      month: parts.length >= 4 ? stripLeadingZero(parts[2]) : '',
+      day: parts.length >= 4 ? stripLeadingZero(parts[3]) : '',
+    };
+  }
+  const parts = value.split('-');
+  return {
+    year: includeYear ? (parts[0] || '') : '',
+    month: parts.length >= 3 ? stripLeadingZero(parts[1]) : '',
+    day: parts.length >= 3 ? stripLeadingZero(parts[2]) : '',
+  };
+}
+
 export default function DatePicker({
+  id,
+  ariaLabelledBy,
   includeYear,
   minDate,
   maxDate,
   value,
   onChange,
-  error
+  error,
+  compact = false,
+  surface = 'default',
 }: DatePickerProps) {
-  // Parse initial values
-  const { initialYear, initialMonth, initialDay } = useMemo(() => {
-    if (!value) return { initialYear: '', initialMonth: '', initialDay: '' };
-    if (value.startsWith('--')) {
-      const parts = value.split('-');
-      return {
-        initialYear: '',
-        initialMonth: parts[2] || '',
-        initialDay: parts[3] || ''
-      };
-    } else {
-      const parts = value.split('-');
-      return {
-        initialYear: parts[0] || '',
-        initialMonth: parts[1] || '',
-        initialDay: parts[2] || ''
-      };
+  const getMaxDays = (monthVal: string, yearVal: string) => {
+    const m = parseInt(monthVal, 10);
+    if (isNaN(m)) return 31;
+    if (m === 2) {
+      if (includeYear && yearVal) {
+        const y = parseInt(yearVal, 10);
+        const isLeap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+        return isLeap ? 29 : 28;
+      }
+      // Without year or before year is selected, allow 29 to support leap birthdays
+      return 29;
     }
-  }, [value]);
+    if ([4, 6, 9, 11].includes(m)) return 30;
+    return 31;
+  };
 
-  const [selectedYear, setSelectedYear] = useState(initialYear);
-  const [selectedMonth, setSelectedMonth] = useState(initialMonth);
-  const [selectedDay, setSelectedDay] = useState(initialDay);
+  const initialParts = parseDateParts(value, includeYear);
+  const [selectedYear, setSelectedYear] = useState(initialParts.year);
+  const [selectedMonth, setSelectedMonth] = useState(initialParts.month);
+  const [selectedDay, setSelectedDay] = useState(initialParts.day);
 
-  // Keep state synced with prop changes (e.g. form resets)
+  // Track last value emitted internally so partial selections aren't wiped by parent returning ""
+  const lastEmittedRef = useRef<string>(value || '');
+
   useEffect(() => {
-    setSelectedYear(initialYear);
-    setSelectedMonth(initialMonth);
-    setSelectedDay(initialDay);
-  }, [initialYear, initialMonth, initialDay]);
+    const normalized = value || '';
+    if (normalized === lastEmittedRef.current) return;
+    lastEmittedRef.current = normalized;
+    const next = parseDateParts(normalized, includeYear);
+    setSelectedYear(next.year);
+    setSelectedMonth(next.month);
+    setSelectedDay(next.day);
+  }, [value, includeYear]);
 
-  // Compute today's values
   const today = useMemo(() => {
     const d = new Date();
     return {
       year: d.getFullYear(),
-      month: d.getMonth() + 1, // 1-indexed
-      day: d.getDate()
+      month: d.getMonth() + 1,
+      day: d.getDate(),
     };
   }, []);
 
-  // Compute limits
+  // Free by default: only apply min/max constraints when explicitly provided
   const limits = useMemo(() => {
     let minY: number | null = null;
     let minM: number | null = null;
@@ -75,151 +109,182 @@ export default function DatePicker({
     let maxD: number | null = null;
 
     if (includeYear) {
-      // Parse minDate
       if (minDate && !minDate.startsWith('--')) {
         const parts = minDate.split('-').map(Number);
-        if (parts.length === 3) {
-          minY = parts[0];
-          minM = parts[1];
-          minD = parts[2];
+        if (parts.length === 3 && parts.every(n => !isNaN(n))) {
+          [minY, minM, minD] = parts;
         }
       }
-      // Parse maxDate
       if (maxDate && !maxDate.startsWith('--')) {
         const parts = maxDate.split('-').map(Number);
-        if (parts.length === 3) {
-          maxY = parts[0];
-          maxM = parts[1];
-          maxD = parts[2];
+        if (parts.length === 3 && parts.every(n => !isNaN(n))) {
+          [maxY, maxM, maxD] = parts;
         }
-      } else {
-        // Default max is today
-        maxY = today.year;
-        maxM = today.month;
-        maxD = today.day;
       }
     } else {
-      // No-year limits
       if (minDate && minDate.startsWith('--')) {
         const parts = minDate.split('-');
-        minM = Number(parts[2]);
-        minD = Number(parts[3]);
+        if (parts.length === 4) {
+          const m = Number(parts[2]);
+          const d = Number(parts[3]);
+          if (!isNaN(m) && !isNaN(d)) {
+            minM = m;
+            minD = d;
+          }
+        }
       }
       if (maxDate && maxDate.startsWith('--')) {
         const parts = maxDate.split('-');
-        maxM = Number(parts[2]);
-        maxD = Number(parts[3]);
+        if (parts.length === 4) {
+          const m = Number(parts[2]);
+          const d = Number(parts[3]);
+          if (!isNaN(m) && !isNaN(d)) {
+            maxM = m;
+            maxD = d;
+          }
+        }
       }
     }
 
     return { minY, minM, minD, maxY, maxM, maxD };
-  }, [includeYear, minDate, maxDate, today]);
+  }, [includeYear, minDate, maxDate]);
 
-  // Generate years list
   const years = useMemo(() => {
     if (!includeYear) return [];
-    const currentYear = today.year;
-    const startYear = limits.minY || 1900;
-    const endYear = limits.maxY || currentYear + 10;
-    const list = [];
+    let startYear = limits.minY ?? Math.min(1900, today.year - 100);
+    let endYear = limits.maxY ?? today.year + 20;
+    if (startYear > endYear) {
+      startYear = Math.min(1900, today.year - 100);
+      endYear = today.year + 20;
+    }
+    const list: number[] = [];
     for (let y = endYear; y >= startYear; y--) {
       list.push(y);
     }
     return list;
   }, [includeYear, limits.minY, limits.maxY, today.year]);
 
-  // Generate months list
-  const months = useMemo(() => {
-    return Array.from({ length: 12 }, (_, i) => i + 1);
-  }, []);
+  const months = useMemo(() => Array.from({ length: 12 }, (_, i) => i + 1), []);
 
-  // Determine number of days in selected month/year
   const daysInMonth = useMemo(() => {
-    const m = parseInt(selectedMonth, 10);
-    if (isNaN(m)) return 31;
-
-    if (m === 2) {
-      if (includeYear && selectedYear) {
-        const y = parseInt(selectedYear, 10);
-        const isLeap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
-        return isLeap ? 29 : 28;
-      }
-      // Without year or before year is selected, allow 29 to support leap birthdays
-      return 29;
-    }
-
-    if ([4, 6, 9, 11].includes(m)) return 30;
-    return 31;
+    return getMaxDays(selectedMonth, selectedYear);
   }, [includeYear, selectedMonth, selectedYear]);
 
-  // Generate days list
   const days = useMemo(() => {
     return Array.from({ length: daysInMonth }, (_, i) => i + 1);
   }, [daysInMonth]);
 
-  // Fire onChange once selections are complete
-  const handleSelection = (y: string, m: string, d: string) => {
+  // Clamp month and day into valid [minDate, maxDate] bounds and calendar limits
+  const clampMonthAndDay = (yStr: string, mStr: string, dStr: string) => {
+    let m = mStr;
+    let d = dStr;
+
+    if (includeYear && yStr) {
+      const y = parseInt(yStr, 10);
+      if (m) {
+        const mNum = parseInt(m, 10);
+        if (limits.minY !== null && y === limits.minY && limits.minM !== null && mNum < limits.minM) {
+          m = String(limits.minM);
+        }
+        if (limits.maxY !== null && y === limits.maxY && limits.maxM !== null && mNum > limits.maxM) {
+          m = String(limits.maxM);
+        }
+      }
+    } else if (!includeYear && m) {
+      const mNum = parseInt(m, 10);
+      if (limits.minM !== null && mNum < limits.minM) m = String(limits.minM);
+      if (limits.maxM !== null && mNum > limits.maxM) m = String(limits.maxM);
+    }
+
+    if (d) {
+      const maxCalendarDays = getMaxDays(m, yStr);
+      let dNum = parseInt(d, 10);
+      if (dNum > maxCalendarDays) dNum = maxCalendarDays;
+
+      if (includeYear && yStr && m) {
+        const y = parseInt(yStr, 10);
+        const mNum = parseInt(m, 10);
+        if (
+          limits.minY !== null && y === limits.minY &&
+          limits.minM !== null && mNum === limits.minM &&
+          limits.minD !== null && dNum < limits.minD
+        ) {
+          dNum = limits.minD;
+        }
+        if (
+          limits.maxY !== null && y === limits.maxY &&
+          limits.maxM !== null && mNum === limits.maxM &&
+          limits.maxD !== null && dNum > limits.maxD
+        ) {
+          dNum = limits.maxD;
+        }
+      } else if (!includeYear && m) {
+        const mNum = parseInt(m, 10);
+        if (limits.minM !== null && mNum === limits.minM && limits.minD !== null && dNum < limits.minD) {
+          dNum = limits.minD;
+        }
+        if (limits.maxM !== null && mNum === limits.maxM && limits.maxD !== null && dNum > limits.maxD) {
+          dNum = limits.maxD;
+        }
+      }
+
+      if (dNum > maxCalendarDays) dNum = maxCalendarDays;
+      if (dNum < 1) dNum = 1;
+      d = String(dNum);
+    }
+
+    return { m, d };
+  };
+
+  const emitSelection = (y: string, m: string, d: string) => {
+    let next = '';
     if (includeYear) {
       if (y && m && d) {
-        onChange(`${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`);
-      } else {
-        onChange('');
+        next = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
       }
-    } else {
-      if (m && d) {
-        onChange(`--${m.padStart(2, '0')}-${d.padStart(2, '0')}`);
-      } else {
-        onChange('');
-      }
+    } else if (m && d) {
+      next = `--${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
     }
+    lastEmittedRef.current = next;
+    onChange(next);
   };
 
-  // Clamp day if it exceeds the new month's days limit
-  const updateMonth = (m: string) => {
+  const updateMonth = (mRaw: string) => {
+    const { m, d } = clampMonthAndDay(selectedYear, mRaw, selectedDay);
     setSelectedMonth(m);
-    let d = selectedDay;
-    const maxDays = m ? ([4, 6, 9, 11].includes(Number(m)) ? 30 : Number(m) === 2 ? (selectedYear && (Number(selectedYear) % 4 === 0) ? 29 : 28) : 31) : 31;
-    if (d && Number(d) > maxDays) {
-      d = String(maxDays);
-      setSelectedDay(d);
-    }
-    handleSelection(selectedYear, m, d);
+    if (d !== selectedDay) setSelectedDay(d);
+    emitSelection(selectedYear, m, d);
   };
 
-  const updateYear = (y: string) => {
-    setSelectedYear(y);
-    let d = selectedDay;
-    if (selectedMonth === '02' || selectedMonth === '2') {
-      const isLeap = y ? (Number(y) % 4 === 0 && (Number(y) % 100 !== 0 || Number(y) % 400 === 0)) : true;
-      const maxDays = isLeap ? 29 : 28;
-      if (d && Number(d) > maxDays) {
-        d = String(maxDays);
-        setSelectedDay(d);
-      }
-    }
-    handleSelection(y, selectedMonth, d);
+  const updateYear = (yRaw: string) => {
+    setSelectedYear(yRaw);
+    const { m, d } = clampMonthAndDay(yRaw, selectedMonth, selectedDay);
+    if (m !== selectedMonth) setSelectedMonth(m);
+    if (d !== selectedDay) setSelectedDay(d);
+    emitSelection(yRaw, m, d);
   };
 
-  const updateDay = (d: string) => {
+  const updateDay = (dRaw: string) => {
+    const { m, d } = clampMonthAndDay(selectedYear, selectedMonth, dRaw);
+    if (m !== selectedMonth) setSelectedMonth(m);
     setSelectedDay(d);
-    handleSelection(selectedYear, selectedMonth, d);
+    emitSelection(selectedYear, m, d);
   };
 
-  // Helper validation checkers for rendering disabled options
   const isYearDisabled = (y: number) => {
-    if (limits.minY && y < limits.minY) return true;
-    if (limits.maxY && y > limits.maxY) return true;
+    if (limits.minY !== null && y < limits.minY) return true;
+    if (limits.maxY !== null && y > limits.maxY) return true;
     return false;
   };
 
   const isMonthDisabled = (m: number) => {
     if (includeYear && selectedYear) {
       const y = parseInt(selectedYear, 10);
-      if (limits.minY && y === limits.minY && limits.minM && m < limits.minM) return true;
-      if (limits.maxY && y === limits.maxY && limits.maxM && m > limits.maxM) return true;
+      if (limits.minY !== null && y === limits.minY && limits.minM !== null && m < limits.minM) return true;
+      if (limits.maxY !== null && y === limits.maxY && limits.maxM !== null && m > limits.maxM) return true;
     } else if (!includeYear) {
-      if (limits.minM && m < limits.minM) return true;
-      if (limits.maxM && m > limits.maxM) return true;
+      if (limits.minM !== null && m < limits.minM) return true;
+      if (limits.maxM !== null && m > limits.maxM) return true;
     }
     return false;
   };
@@ -228,22 +293,30 @@ export default function DatePicker({
     if (includeYear && selectedYear && selectedMonth) {
       const y = parseInt(selectedYear, 10);
       const m = parseInt(selectedMonth, 10);
-      if (limits.minY && y === limits.minY && limits.minM && m === limits.minM && limits.minD && d < limits.minD) return true;
-      if (limits.maxY && y === limits.maxY && limits.maxM && m === limits.maxM && limits.maxD && d > limits.maxD) return true;
+      if (limits.minY !== null && y === limits.minY && limits.minM !== null && m === limits.minM && limits.minD !== null && d < limits.minD) return true;
+      if (limits.maxY !== null && y === limits.maxY && limits.maxM !== null && m === limits.maxM && limits.maxD !== null && d > limits.maxD) return true;
     } else if (!includeYear && selectedMonth) {
       const m = parseInt(selectedMonth, 10);
-      if (limits.minM && m === limits.minM && limits.minD && d < limits.minD) return true;
-      if (limits.maxM && m === limits.maxM && limits.maxD && d > limits.maxD) return true;
+      if (limits.minM !== null && m === limits.minM && limits.minD !== null && d < limits.minD) return true;
+      if (limits.maxM !== null && m === limits.maxM && limits.maxD !== null && d > limits.maxD) return true;
     }
     return false;
   };
 
+  const rowClass = [
+    'date-picker-row',
+    error ? 'date-picker-row--error' : '',
+    compact ? 'date-picker-row--compact' : '',
+    surface === 'light' ? 'date-picker-row--light' : '',
+  ].filter(Boolean).join(' ');
+
   return (
-    <div className={`date-picker-row ${error ? 'date-picker-row--error' : ''}`}>
-      {/* Month dropdown */}
-      <div className="date-picker-col">
+    <div id={id} role="group" aria-labelledby={ariaLabelledBy} className={rowClass}>
+      <div className="date-picker-col date-picker-col--month">
         <select
           className="date-picker-select"
+          aria-label="Month"
+          aria-invalid={error || undefined}
           value={selectedMonth}
           onChange={(e) => updateMonth(e.target.value)}
         >
@@ -256,10 +329,11 @@ export default function DatePicker({
         </select>
       </div>
 
-      {/* Day dropdown */}
-      <div className="date-picker-col">
+      <div className="date-picker-col date-picker-col--day">
         <select
           className="date-picker-select"
+          aria-label="Day"
+          aria-invalid={error || undefined}
           value={selectedDay}
           onChange={(e) => updateDay(e.target.value)}
         >
@@ -272,11 +346,12 @@ export default function DatePicker({
         </select>
       </div>
 
-      {/* Year dropdown */}
       {includeYear && (
-        <div className="date-picker-col">
+        <div className="date-picker-col date-picker-col--year">
           <select
             className="date-picker-select"
+            aria-label="Year"
+            aria-invalid={error || undefined}
             value={selectedYear}
             onChange={(e) => updateYear(e.target.value)}
           >

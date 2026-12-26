@@ -65,13 +65,12 @@
   width: 40px;
   height: 40px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #2b579a 0%, #1e40af 100%);
+  background: var(--accent);
   color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 18px;
-  box-shadow: 0 4px 12px rgba(43, 87, 154, 0.3);
   flex-shrink: 0;
 }
 
@@ -193,8 +192,8 @@
 }
 
 .docx-order-quick-input-group:focus-within {
-  border-color: #2b579a;
-  box-shadow: 0 0 0 3px rgba(43, 87, 154, 0.15);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-light);
 }
 
 .docx-order-quick-hash {
@@ -232,20 +231,17 @@
   padding: 6px 14px;
   font-size: 12.5px;
   font-weight: 600;
-  background: #2b579a;
+  background: var(--accent);
   color: #ffffff;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: all 0.15s ease;
-  box-shadow: 0 2px 4px rgba(43, 87, 154, 0.2);
+  transition: background-color 0.15s ease, opacity 0.15s ease;
   white-space: nowrap;
 }
 
 .docx-order-move-btn:hover:not(:disabled) {
-  background: #1e3f6f;
-  transform: translateY(-1px);
-  box-shadow: 0 4px 8px rgba(43, 87, 154, 0.3);
+  background: var(--accent-hover);
 }
 
 .docx-order-move-btn:disabled {
@@ -320,9 +316,9 @@
 }
 
 .docx-order-search-wrap:focus-within {
-  border-color: #2b579a;
-  background: var(--bg-card, #ffffff);
-  box-shadow: 0 0 0 3px rgba(43, 87, 154, 0.12);
+  border-color: var(--accent);
+  background: var(--bg-card);
+  box-shadow: 0 0 0 3px var(--accent-light);
 }
 
 .docx-order-search-icon {
@@ -411,20 +407,19 @@
 }
 
 .docx-order-row--moved {
-  border-left: 3px solid #2b579a;
-  background: linear-gradient(90deg, rgba(43, 87, 154, 0.02) 0%, var(--bg-card, #ffffff) 100%);
+  border-left: 3px solid var(--accent);
+  background: var(--bg-card);
 }
 
 .docx-order-row--dragging {
   opacity: 0.4;
-  border: 2px dashed #2b579a;
-  background: rgba(43, 87, 154, 0.05);
+  border: 2px dashed var(--accent);
+  background: var(--accent-light);
 }
 
 .docx-order-row--over {
-  border-color: #2b579a;
-  box-shadow: 0 0 0 2px #2b579a, 0 4px 12px rgba(43, 87, 154, 0.2);
-  transform: translateY(-2px);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
 }
 
 /* Grip */
@@ -441,7 +436,7 @@
 }
 
 .docx-order-row__grip:hover {
-  color: #2b579a;
+  color: var(--accent);
 }
 
 .docx-order-row:active .docx-order-row__grip {
@@ -458,21 +453,22 @@
 
 .docx-order-row__pos-badge {
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  color: #0f172a;
-  background: #f1f5f9;
-  border: 1px solid #e2e8f0;
-  padding: 2px 7px;
-  border-radius: 6px;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
   white-space: nowrap;
 }
 
 .docx-order-row__orig-badge {
   font-size: 10px;
   font-weight: 600;
-  color: #2563eb;
-  background: rgba(37, 99, 235, 0.08);
+  color: var(--accent);
+  background: var(--accent-light);
   padding: 1px 5px;
   border-radius: 4px;
   white-space: nowrap;
@@ -536,26 +532,26 @@
 }
 
 .docx-order-row__jump-input:focus {
-  border-color: #2b579a;
-  box-shadow: 0 0 0 2px rgba(43, 87, 154, 0.15);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-light);
 }
 
 .docx-order-row__jump-btn {
   padding: 4px 8px;
   font-size: 11.5px;
   font-weight: 600;
-  background: var(--bg-secondary, #f1f5f9);
-  color: var(--text-primary, #0f172a);
-  border: 1px solid var(--border, #cbd5e1);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
   border-radius: 6px;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
 .docx-order-row__jump-btn:hover:not(:disabled) {
-  background: #2b579a;
+  background: var(--accent);
   color: #ffffff;
-  border-color: #2b579a;
+  border-color: var(--accent);
 }
 
 .docx-order-row__jump-btn:disabled {
@@ -650,19 +646,16 @@
   padding: 8px 18px;
   font-size: 13px;
   font-weight: 600;
-  background: #2b579a;
+  background: var(--accent);
   color: #ffffff;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  box-shadow: 0 4px 10px rgba(43, 87, 154, 0.25);
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease;
 }
 
 .docx-order-done-btn:hover {
-  background: #1e3f6f;
-  transform: translateY(-1px);
-  box-shadow: 0 6px 14px rgba(43, 87, 154, 0.35);
+  background: var(--accent-hover);
 }
 
 /* Responsive adjustments */
@@ -695,14 +688,14 @@
   }
 
   .docx-order-row {
-    grid-template-columns: 20px 65px 1fr;
+    grid-template-columns: 24px 1fr auto;
     grid-template-rows: auto auto;
-    padding: 10px 12px;
+    padding: 12px;
     gap: 8px;
   }
 
   .docx-order-row__jump-box {
-    grid-column: 2 / 3;
+    grid-column: 1 / 3;
     justify-content: flex-start;
   }
 

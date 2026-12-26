@@ -63,8 +63,25 @@
 .editor-page__meta {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 16px;
+}
+.editor-page__category-select {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  font-family: var(--font-body);
+  cursor: pointer;
+  outline: none;
+}
+.editor-page__category-select:focus {
+  border-color: var(--accent);
 }
 .editor-page__meta-dot {
   color: var(--text-muted);
@@ -72,6 +89,16 @@
 .editor-page__meta-saved {
   font-size: 13px;
   color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.editor-page__share-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  margin: -12px 0 18px;
+  line-height: 1.45;
 }
 
 .editor-page__delete-modal-text {

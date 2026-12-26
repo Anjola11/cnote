@@ -1,5 +1,5 @@
 import axios from 'axios';
-import type { Note, NoteListItem, Category, ScriptureVerse } from '../types';
+import type { Note, NoteListItem, Category } from '../types';
 
 const getBaseURL = () => {
   const envUrl = import.meta.env.VITE_API_URL;
@@ -85,6 +85,9 @@ function mapToUserMessage(_status: number, raw: string): { message: string; acti
   if (lower.includes('passwords do not match')) {
     return { message: 'Passwords do not match.' };
   }
+  if (lower.includes('otp') && lower.includes('attempts remaining')) {
+    return { message: sanitizeErrorMessage(raw) };
+  }
   if (lower.includes('otp') && (lower.includes('invalid') || lower.includes('expired') || lower.includes('incorrect'))) {
     return { message: 'Invalid or expired verification code. Please try again.' };
   }
@@ -95,7 +98,11 @@ function mapToUserMessage(_status: number, raw: string): { message: string; acti
     return { message: 'This file format is not supported. Please use a standard image like JPEG or PNG.' };
   }
   if (lower.includes('size') && lower.includes('exceeds')) {
-    return { message: 'The file is too large. Please upload an image smaller than 10MB.' };
+    const mbMatch = raw.match(/(\d+(?:\.\d+)?)\s*mb/i);
+    if (mbMatch) {
+      return { message: `The file is too large. Please upload an image smaller than ${mbMatch[1]}MB.` };
+    }
+    return { message: sanitizeErrorMessage(raw) };
   }
 
   return null;
@@ -113,9 +120,24 @@ function extractBackendMessage(data: any): string {
 }
 
 // Prevent redirect storms
-const SAFE_PAGES = ['/login', '/signup', '/', '/verify'];
+const SAFE_PAGES = ['/login', '/signup', '/', '/verify', '/forgot-password'];
 function isSafePage(path: string) {
   return SAFE_PAGES.includes(path) || path.startsWith('/public/');
+}
+
+const AUTH_ACTION_ENDPOINTS = [
+  '/auth/login',
+  '/auth/signup',
+  '/auth/verify-otp',
+  '/auth/forgot-password',
+  '/auth/reset-password',
+  '/auth/renew-access-token',
+  '/auth/change-password',
+];
+
+function isAuthActionEndpoint(url?: string) {
+  if (!url) return false;
+  return AUTH_ACTION_ENDPOINTS.some(endpoint => url.includes(endpoint));
 }
 
 let isRefreshing = false;
@@ -138,8 +160,9 @@ api.interceptors.response.use(
   async error => {
     const originalRequest = error.config;
     const currentPath = window.location.pathname;
+    const isAuthAction = isAuthActionEndpoint(originalRequest?.url);
 
-    if (error.response?.status === 401 && !originalRequest._retry && !isSafePage(currentPath) && !originalRequest.url?.includes('/auth/renew-access-token')) {
+    if (error.response?.status === 401 && originalRequest && !originalRequest._retry && !isAuthAction) {
       if (isRefreshing) {
         return new Promise((resolve, reject) => {
           failedQueue.push({ resolve, reject });
@@ -163,20 +186,22 @@ api.interceptors.response.use(
       } catch (refreshError) {
         isRefreshing = false;
         processQueue(refreshError);
-        toast.error('Your session has expired. Please log in again.');
-        window.location.href = '/login';
+        if (!isSafePage(currentPath)) {
+          toast.error('Your session has expired. Please log in again.', { id: 'session-expired' });
+          window.location.href = '/login';
+        }
         return Promise.reject(refreshError);
       }
     }
 
     if (error.response) {
-      const { status, data } = error.response;
+      const { status, data, headers } = error.response;
       const rawMsg = extractBackendMessage(data);
       const mapped = mapToUserMessage(status, rawMsg);
 
       if (status === 401) {
-        if (!isSafePage(currentPath) && !error.config?.url?.includes('/auth/renew-access-token')) {
-          toast.error(mapped?.message || 'Your session has expired. Please log in again.');
+        if (!isSafePage(currentPath) && !isAuthAction) {
+          toast.error(mapped?.message || 'Your session has expired. Please log in again.', { id: 'session-expired' });
           window.location.href = '/login';
         }
       } else if (status === 403) {
@@ -188,12 +213,16 @@ api.interceptors.response.use(
           toast.error(mapped?.message || 'You do not have permission to perform this action.');
         }
       } else if (status === 429) {
-        toast.error("You're doing that too fast. Please wait a moment.");
+        const retryAfter = Number(data?.retry_after ?? headers?.['retry-after']);
+        const waitText = Number.isFinite(retryAfter) && retryAfter > 0
+          ? ` Please wait ${Math.ceil(retryAfter)}s and try again.`
+          : ' Please wait a moment.';
+        toast.error(`You're doing that too fast.${waitText}`, { id: 'rate-limit' });
       } else if (status >= 500) {
-        toast.error('Something went wrong on our end. Please try again later.');
+        toast.error('Something went wrong on our end. Please try again later.', { id: 'server-error' });
       }
     } else if (error.request) {
-      toast.error('Network error. Please check your connection.');
+      toast.error('Network error. Please check your connection.', { id: 'network-error' });
     }
     return Promise.reject(error);
   }
@@ -216,10 +245,44 @@ export const preferencesApi = {
 };
 
 export const notesApi = {
-  list: (category?: Category) =>
-    api.get<{ data: NoteListItem[] }>('/notes/', { params: { category, limit: 20 } }).then(r => r.data.data),
-  listDeleted: () =>
-    api.get<{ data: NoteListItem[] }>('/notes/bin', { params: { limit: 50 } }).then(r => r.data.data),
+  list: (category?: Category, params?: { limit?: number; offset?: number; q?: string; sort?: string }) =>
+    api
+      .get<{ data: NoteListItem[] }>('/notes/', {
+        params: {
+          category,
+          limit: params?.limit ?? 20,
+          offset: params?.offset ?? 0,
+          ...(params?.q ? { q: params.q } : {}),
+          ...(params?.sort ? { sort: params.sort } : {}),
+        },
+      })
+      .then(r => r.data.data),
+  listPage: (category?: Category, params?: { limit?: number; offset?: number; q?: string; sort?: string }) =>
+    api
+      .get<{ data: NoteListItem[] }>('/notes/', {
+        params: {
+          category,
+          limit: params?.limit ?? 20,
+          offset: params?.offset ?? 0,
+          ...(params?.q ? { q: params.q } : {}),
+          ...(params?.sort ? { sort: params.sort } : {}),
+        },
+      })
+      .then(r => {
+        const items = r.data.data;
+        const rawTotal = r.headers['x-total-count'];
+        const parsedTotal = rawTotal !== undefined ? parseInt(String(rawTotal), 10) : NaN;
+        return {
+          items,
+          total: Number.isFinite(parsedTotal) ? parsedTotal : items.length,
+        };
+      }),
+  listDeleted: (params?: { limit?: number; offset?: number }) =>
+    api
+      .get<{ data: NoteListItem[] }>('/notes/bin', {
+        params: { limit: params?.limit ?? 50, offset: params?.offset ?? 0 },
+      })
+      .then(r => r.data.data),
   get: (id: string) =>
     api.get<{ data: Note }>(`/notes/${id}`).then(r => r.data.data),
   create: (category: Category) =>
@@ -231,11 +294,23 @@ export const notesApi = {
     if (data.content !== undefined) {
       return api.patch<{ data: Note }>(`/notes/${id}/content`, { content: data.content, version: (data as any).version }).then(r => r.data.data);
     }
-    // Fallback if needed, though backend splits these routes
+    if (data.category !== undefined) {
+      return api.patch<{ data: Note }>(`/notes/${id}/category`, { category: data.category }).then(r => r.data.data);
+    }
     return api.patch<{ data: Note }>(`/notes/${id}`, data).then(r => r.data.data);
   },
+  updateCategory: (id: string, category: Category) =>
+    api.patch<{ data: Note }>(`/notes/${id}/category`, { category }).then(r => r.data.data),
   delete: (id: string) =>
     api.delete(`/notes/${id}`),
+  permanentDelete: (id: string) =>
+    api.delete(`/notes/${id}/permanent`).then(r => r.data),
+  emptyBin: () =>
+    api.delete(`/notes/bin/notes`).then(r => r.data),
+  deleteMedia: (noteId: string, publicId: string) => {
+    const encoded = publicId.split('/').map(encodeURIComponent).join('/');
+    return api.delete(`/notes/${noteId}/media/${encoded}`).then(r => r.data);
+  },
   share: (id: string, is_public: boolean) =>
     api.patch(`/notes/${id}/share`, { is_public }).then(r => r.data.data),
   restore: (id: string) =>
@@ -252,20 +327,31 @@ export const authApi = {
     api.post('/auth/login', { email, password }),
   signup: (email: string, password: string, confirm_password: string) =>
     api.post('/auth/signup', { email, password, confirm_password }),
-  verifyOtp: (uid: string, otp: string, otp_type: string) =>
-    api.post('/auth/verify-otp', { uid, otp, otp_type }),
+  verifyOtp: (uid: string | undefined, otp: string, otp_type: string, email?: string) =>
+    api.post('/auth/verify-otp', {
+      ...(uid ? { uid } : {}),
+      ...(email ? { email } : {}),
+      otp,
+      otp_type,
+    }),
   resendOtp: (email: string, otp_type: string) =>
     api.post('/auth/resend-otp', { email, otp_type }),
   forgotPassword: (email: string) =>
     api.post('/auth/forgot-password', { email }),
-  resetPassword: (reset_token: string, new_password: string) =>
-    api.post('/auth/reset-password', { reset_token, new_password }),
+  resetPassword: (reset_token: string, new_password: string, confirm_password?: string) =>
+    api.post('/auth/reset-password', {
+      reset_token,
+      new_password,
+      ...(confirm_password !== undefined ? { confirm_password } : {}),
+    }),
   logout: () =>
     api.post('/auth/logout'),
   me: () =>
     api.get('/auth/me').then(r => r.data),
   updateProfile: (data: { display_name?: string; bio?: string }) =>
     api.patch('/auth/me', data).then(r => r.data),
+  changePassword: (current_password: string, new_password: string, confirm_password: string) =>
+    api.post('/auth/change-password', { current_password, new_password, confirm_password }).then(r => r.data),
 };
 
 export const fileApi = {
@@ -276,18 +362,20 @@ export const fileApi = {
       headers: { 'Content-Type': 'multipart/form-data' },
     }).then(r => r.data);
   },
-  uploadNoteImage: (noteId: string, file: File) => {
+  uploadNoteImage: (noteId: string, file: File, onProgress?: (percent: number) => void) => {
     const form = new FormData();
     form.append('file', file);
     return api.post(`/upload/note-image/${noteId}`, form, {
       headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress: onProgress
+        ? (evt) => {
+            if (evt.total && evt.total > 0) {
+              onProgress(Math.min(100, Math.round((evt.loaded / evt.total) * 100)));
+            }
+          }
+        : undefined,
     }).then(r => r.data);
   },
-};
-
-export const scriptureApi = {
-  search: (q: string) =>
-    api.get<ScriptureVerse[]>('/scripture/search', { params: { q } }).then(r => r.data),
 };
 
 export default api;

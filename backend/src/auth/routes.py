@@ -12,12 +12,13 @@ from src.auth.schemas import (
     ForgotPasswordInput,
     ResetPasswordInput,
     ProfileUpdateInput,
+    ChangePasswordInput,
     UserProfileResponse,
 )
 from src.db.main import get_session
 from src.auth.services import AuthServices
 from src.utils.logger import logger
-from src.utils.dependencies import get_verified_user
+from src.utils.dependencies import get_verified_user_with_preferences
 from src.utils.responses import success_response
 from src.limiter import get_user_id_or_ip, limiter
 
@@ -54,7 +55,7 @@ async def verify_otp(
     session: AsyncSession = Depends(get_session),
     auth_services: AuthServices = Depends(get_auth_services)
 ):
-    logger.info(f"OTP Verification attempt for user ID: {otp_input.uid}")
+    logger.info(f"OTP Verification attempt for identifier: {otp_input.uid or 'email-lookup'}")
     result = await auth_services.verify_otp(otp_input, session, background_tasks, response, request)
     message = "OTP verified successfully"
     if otp_input.otp_type == "signup":
@@ -102,7 +103,9 @@ async def forgot_password(
     )
 
 @auth_router.post('/reset-password', status_code=status.HTTP_200_OK)
+@limiter.limit("5/15minute")
 async def reset_password(
+    request: Request,
     reset_password_input: ResetPasswordInput,
     session: AsyncSession = Depends(get_session),
     auth_services: AuthServices = Depends(get_auth_services)
@@ -168,7 +171,7 @@ async def logout(
 
 @auth_router.get("/me", response_model=UserProfileResponse, status_code=status.HTTP_200_OK)
 @limiter.limit("120/minute", key_func=get_user_id_or_ip)
-async def get_me(request: Request, current_user = Depends(get_verified_user), auth_services: AuthServices = Depends(get_auth_services)):
+async def get_me(request: Request, current_user = Depends(get_verified_user_with_preferences), auth_services: AuthServices = Depends(get_auth_services)):
     result = await auth_services.get_me(current_user)
     return success_response(
         message="User details fetched successfully",
@@ -181,12 +184,35 @@ async def get_me(request: Request, current_user = Depends(get_verified_user), au
 async def update_me(
     request: Request,
     profile_input: ProfileUpdateInput,
-    current_user = Depends(get_verified_user),
+    current_user = Depends(get_verified_user_with_preferences),
     session: AsyncSession = Depends(get_session),
     auth_services: AuthServices = Depends(get_auth_services),
 ):
     result = await auth_services.update_profile(current_user, profile_input, session)
     return success_response(
         message="Profile updated successfully",
+        data=result,
+    )
+
+
+@auth_router.post("/change-password", response_model=UserProfileResponse, status_code=status.HTTP_200_OK)
+@limiter.limit("5/minute", key_func=get_user_id_or_ip)
+async def change_password(
+    request: Request,
+    response: Response,
+    payload: ChangePasswordInput,
+    current_user = Depends(get_verified_user_with_preferences),
+    session: AsyncSession = Depends(get_session),
+    auth_services: AuthServices = Depends(get_auth_services),
+):
+    result = await auth_services.change_password(
+        current_user=current_user,
+        payload=payload,
+        session=session,
+        response=response,
+        request=request,
+    )
+    return success_response(
+        message="Password changed successfully",
         data=result,
     )

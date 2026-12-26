@@ -1,5 +1,6 @@
 
 from sqlmodel import SQLModel, Field, Column, Relationship
+from urllib.parse import quote_plus
 import uuid
 from pydantic import EmailStr, computed_field
 from enum import Enum
@@ -18,6 +19,22 @@ if TYPE_CHECKING:
 class Plan(str, Enum):
     BASIC = "basic"
     PRO = "pro"
+
+
+PLAN_STORAGE_LIMIT_BYTES: dict[Plan, int] = {
+    Plan.BASIC: 100 * 1024 * 1024,
+    Plan.PRO: 1024 * 1024 * 1024,
+}
+
+
+def get_plan_storage_limit_bytes(plan: Plan | str | None) -> int:
+    if isinstance(plan, Plan):
+        return PLAN_STORAGE_LIMIT_BYTES.get(plan, PLAN_STORAGE_LIMIT_BYTES[Plan.BASIC])
+    if isinstance(plan, str):
+        normalized = plan.strip().lower()
+        if normalized == Plan.PRO.value:
+            return PLAN_STORAGE_LIMIT_BYTES[Plan.PRO]
+    return PLAN_STORAGE_LIMIT_BYTES[Plan.BASIC]
 
 
 
@@ -63,7 +80,9 @@ class User(SQLModel, table=True):
     def profile_picture_url(self) -> str:
         if not self.avatar_public_id:
             # Use brand colors: background #f5f3ff (light purple), color #4C3A94 (dark purple)
-            return f"https://ui-avatars.com/api/?name={self.username}&background=f5f3ff&color=4C3A94"
+            label = (self.display_name or self.username or "User").strip() or "User"
+            safe_name = quote_plus(label)
+            return f"https://ui-avatars.com/api/?name={safe_name}&background=f5f3ff&color=4C3A94"
         
         url, options = cloudinary.utils.cloudinary_url(
             self.avatar_public_id,
@@ -95,7 +114,7 @@ class SignupOtp(SQLModel, table=True):
     
     otp_id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     otp: str
-    uid: uuid.UUID = Field(foreign_key="users.uid")
+    uid: uuid.UUID = Field(foreign_key="users.uid", index=True)
     max_attempts: int = Field(default=3)
     attempts:  int = Field(default=0)
     created_at: datetime = Field(
@@ -110,7 +129,7 @@ class ForgotPasswordOtp(SQLModel, table=True):
     
     otp_id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     otp: str
-    uid: uuid.UUID = Field(foreign_key="users.uid")
+    uid: uuid.UUID = Field(foreign_key="users.uid", index=True)
     max_attempts: int = Field(default=3)
     attempts:  int = Field(default=0)
     created_at: datetime = Field(

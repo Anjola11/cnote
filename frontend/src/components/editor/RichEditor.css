@@ -8,19 +8,14 @@
   outline: none;
 }
 
-/* Link styles in the editor — truncate long URLs visually */
+/* Link styles in the editor — wrap naturally inside paragraphs */
 .rich-editor .ProseMirror a.editor-link {
   color: var(--accent);
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 2px;
   cursor: pointer;
-  max-width: 300px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  display: inline-block;
-  vertical-align: bottom;
+  overflow-wrap: anywhere;
 }
 .rich-editor .ProseMirror a.editor-link:hover {
   color: var(--accent-hover);

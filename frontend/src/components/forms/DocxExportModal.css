@@ -64,13 +64,13 @@
   width: 36px;
   height: 36px;
   border-radius: 8px;
-  background: #2b579a; /* Microsoft Word Blue */
+  background: var(--accent);
   color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 18px;
-  box-shadow: 0 4px 10px rgba(43, 87, 154, 0.3);
+  flex-shrink: 0;
 }
 
 .docx-modal__title-text h2 {
@@ -130,10 +130,8 @@
 
 .docx-control-label {
   font-size: 12px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--text-secondary, #64748b);
+  font-weight: 600;
+  color: var(--text-secondary);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -143,16 +141,16 @@
 .docx-filename-input-wrap {
   display: flex;
   align-items: center;
-  border: 1px solid var(--border, #cbd5e1);
-  border-radius: 8px;
-  background: var(--bg-card, #ffffff);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
   overflow: hidden;
-  transition: all 0.15s ease;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .docx-filename-input-wrap:focus-within {
-  border-color: #2b579a;
-  box-shadow: 0 0 0 3px rgba(43, 87, 154, 0.15);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-light);
 }
 
 .docx-filename-input {
@@ -208,17 +206,17 @@
 }
 
 .docx-orientation-btn--active {
-  background: var(--bg-card, #ffffff);
-  color: var(--accent, #3b82f6);
-  border-color: rgba(59, 130, 246, 0.2);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+  background: var(--bg-card);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 25%, transparent);
+  box-shadow: var(--shadow-sm);
 }
 
 /* Paper icon indicator */
 .docx-paper-icon {
   border: 1.5px solid currentColor;
   border-radius: 2px;
-  background: rgba(59, 130, 246, 0.05);
+  background: var(--accent-light);
 }
 
 .docx-paper-icon--portrait {
@@ -259,9 +257,9 @@
 }
 
 .docx-pill-btn--active {
-  border-color: var(--accent, #3b82f6);
-  background: rgba(59, 130, 246, 0.08);
-  color: var(--accent, #3b82f6);
+  border-color: var(--accent);
+  background: var(--accent-light);
+  color: var(--accent);
   font-weight: 600;
 }
 
@@ -286,7 +284,7 @@
   width: 16px;
   height: 16px;
   border-radius: 4px;
-  accent-color: var(--accent, #3b82f6);
+  accent-color: var(--accent);
   cursor: pointer;
 }
 
@@ -307,7 +305,7 @@
 .docx-link-btn {
   background: none;
   border: none;
-  color: var(--accent, #3b82f6);
+  color: var(--accent);
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
@@ -336,7 +334,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: #cbd5e1; /* Realistic neutral desk surface */
+  background: var(--bg-secondary);
   overflow: hidden;
 }
 
@@ -344,12 +342,13 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 20px;
-  background: var(--bg-card, #ffffff);
-  border-bottom: 1px solid var(--border, #e2e8f0);
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 20px;
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--border);
   font-size: 12px;
-  color: var(--text-secondary, #64748b);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  color: var(--text-secondary);
   z-index: 10;
 }
 
@@ -400,7 +399,7 @@
   -webkit-overflow-scrolling: touch;
   touch-action: pan-x pan-y;
   padding: 24px;
-  background: #cbd5e1;
+  background: var(--bg-secondary);
   position: relative;
 }
 
@@ -460,7 +459,7 @@
 .docx-sheet__title {
   margin: 0 0 4px 0;
   font-size: 20px;
-  font-weight: 800;
+  font-weight: 600;
   color: #0f172a;
 }
 
@@ -523,10 +522,9 @@
 .docx-sheet__table td {
   color: #334155;
   font-size: 10.5px;
-  white-space: nowrap;
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  word-break: break-word;
+  max-width: 240px;
 }
 
 .docx-sheet__footer {
@@ -566,23 +564,20 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 9px 18px;
+  padding: 8px 16px;
   font-size: 13px;
-  font-weight: 600;
-  border-radius: 8px;
-  background: #2b579a;
+  font-weight: 500;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
   color: #ffffff;
   border: none;
   cursor: pointer;
-  transition: all 0.15s ease;
-  box-shadow: 0 4px 10px rgba(43, 87, 154, 0.25);
+  transition: background-color 0.15s ease, opacity 0.15s ease;
   white-space: nowrap;
 }
 
 .docx-download-btn:hover:not(:disabled) {
-  background: #1e3f6f;
-  transform: translateY(-1px);
-  box-shadow: 0 6px 14px rgba(43, 87, 154, 0.35);
+  background: var(--accent-hover);
 }
 
 .docx-download-btn:disabled {
@@ -657,9 +652,8 @@
   }
 
   .docx-mobile-tab-btn--active {
-    background: #2b579a;
+    background: var(--accent);
     color: #ffffff;
-    box-shadow: 0 2px 6px rgba(43, 87, 154, 0.25);
   }
 
   .docx-modal__body {
@@ -791,18 +785,16 @@
 }
 
 .docx-sidebar-quick-title {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--text-secondary, #64748b);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
 }
 
 .docx-sidebar-quick-title i {
-  color: #f59e0b;
+  color: var(--text-muted);
 }
 
 .docx-sidebar-quick-inputs {
@@ -823,8 +815,8 @@
 }
 
 .docx-sidebar-input-wrap:focus-within {
-  border-color: #2b579a;
-  box-shadow: 0 0 0 2px rgba(43, 87, 154, 0.15);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-light);
 }
 
 .docx-sidebar-input-tag {
@@ -856,20 +848,20 @@
 }
 
 .docx-sidebar-quick-move-btn {
-  padding: 6px 10px;
-  font-size: 11.5px;
-  font-weight: 600;
-  background: #2b579a;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--accent);
   color: #ffffff;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
   white-space: nowrap;
 }
 
 .docx-sidebar-quick-move-btn:hover:not(:disabled) {
-  background: #1e3f6f;
+  background: var(--accent-hover);
 }
 
 .docx-sidebar-quick-move-btn:disabled {
@@ -882,22 +874,22 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 9px 12px;
+  padding: 8px 12px;
   font-size: 12.5px;
-  font-weight: 600;
-  background: var(--bg-card, #ffffff);
-  border: 1px solid #2b579a;
-  color: #2b579a;
-  border-radius: 8px;
+  font-weight: 500;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
   width: 100%;
 }
 
 .docx-sidebar-open-order-btn:hover {
-  background: rgba(43, 87, 154, 0.06);
-  border-color: #1e3f6f;
-  color: #1e3f6f;
+  background: var(--accent-light);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .docx-sidebar-reset-btn {
@@ -948,9 +940,10 @@
 }
 
 .docx-page-info {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--text-primary, #0f172a);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
   padding: 0 4px;
   white-space: nowrap;
 }
@@ -975,12 +968,18 @@
   gap: 1px;
 }
 
+.docx-order-status-pill--warn {
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  color: var(--warning);
+  border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
+}
+
 .docx-table-orig-tag {
   font-size: 8px;
-  color: #2563eb;
+  color: var(--accent);
   font-weight: 700;
   white-space: nowrap;
-  background: rgba(37, 99, 235, 0.08);
+  background: var(--accent-light);
   padding: 0 3px;
   border-radius: 3px;
 }

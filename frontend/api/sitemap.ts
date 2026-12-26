@@ -1,27 +1,40 @@
-﻿const SITE_URL = process.env.VITE_SITE_URL || process.env.NEXT_PUBLIC_SITE_URL || 'https://www.usecnote.xyz';
-const API_URL = process.env.VITE_API_URL || process.env.NEXT_PUBLIC_API_URL || 'https://www.usecnote.xyz/api/v1';
+function getSiteUrl(): string {
+  const raw = process.env.VITE_SITE_URL || process.env.NEXT_PUBLIC_SITE_URL || 'https://www.usecnote.xyz';
+  return raw.replace(/\/+$/, '');
+}
 
-export default async function handler(req: any, res: any) {
+function getApiBaseUrl(): string {
+  const raw = process.env.VITE_API_URL || process.env.NEXT_PUBLIC_API_URL || 'https://www.usecnote.xyz/api/v1';
+  const cleanUrl = raw.replace(/\/+$/, '');
+  return cleanUrl.endsWith('/api/v1') ? cleanUrl : `${cleanUrl}/api/v1`;
+}
+
+export default async function handler(_req: any, res: any) {
+  const SITE_URL = getSiteUrl();
+  const API_URL = getApiBaseUrl();
   const currentDate = new Date().toISOString();
 
   let dynamicEntries: any[] = [];
+  let apiSucceeded = false;
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 3000);
 
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3000);
-
     const apiRes = await fetch(`${API_URL}/public/seo/sitemap-entries`, {
       signal: controller.signal,
-      headers: { 'Accept': 'application/json' },
+      headers: { Accept: 'application/json' },
     });
-    clearTimeout(timeoutId);
 
     if (apiRes.ok) {
       const json = await apiRes.json();
       dynamicEntries = json.data || [];
+      apiSucceeded = true;
     }
   } catch (err) {
     console.error('Failed to fetch sitemap entries from backend:', err);
+  } finally {
+    clearTimeout(timeoutId);
   }
 
   const staticUrls = [
@@ -55,7 +68,10 @@ ${allUrls
 </urlset>`;
 
   res.setHeader('Content-Type', 'text/xml; charset=utf-8');
-  res.setHeader('Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
+  res.setHeader(
+    'Cache-Control',
+    apiSucceeded ? 'public, s-maxage=3600, stale-while-revalidate=86400' : 'no-store'
+  );
 
   if (res.status && typeof res.status === 'function') {
     res.status(200);

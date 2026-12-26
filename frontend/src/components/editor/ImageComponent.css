@@ -31,18 +31,15 @@
 
 .image-node-view__loader {
   position: absolute;
-  bottom: 12px;
-  left: 12px;
-  background: rgba(0, 0, 0, 0.6);
+  inset: 0;
+  background: rgba(0, 0, 0, 0.48);
   color: white;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  font-size: 14px;
-  backdrop-filter: blur(4px);
+  font-size: 18px;
+  backdrop-filter: blur(2px);
   z-index: 10;
 }
 
@@ -76,9 +73,10 @@
   position: absolute;
   top: 0;
   right: 0;
-  width: 12px;
+  width: 16px;
   height: 100%;
   cursor: ew-resize;
+  touch-action: none;
   background: transparent;
   z-index: 20;
 }
@@ -89,29 +87,34 @@
   right: 12px;
   width: 32px;
   height: 32px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.9);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.92);
   border: 1px solid var(--border);
-  color: #ef4444;
+  color: var(--danger);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   opacity: 0;
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+  transition: opacity 0.15s ease, background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  box-shadow: var(--shadow-sm);
   z-index: 25;
 }
 
-.image-container:hover .image-node-view__delete-btn {
+.image-container:hover .image-node-view__delete-btn,
+.image-container:focus-within .image-node-view__delete-btn {
   opacity: 1;
+}
+@media (hover: none) {
+  .image-node-view__delete-btn {
+    opacity: 1;
+  }
 }
 
 .image-node-view__delete-btn:hover {
-  background: #ef4444;
+  background: var(--danger);
   color: white;
-  border-color: #ef4444;
-  transform: scale(1.1);
+  border-color: var(--danger);
 }
 
 .image-node-view__resize-handle::after {
@@ -130,6 +133,11 @@
 
 .image-container:hover .image-node-view__resize-handle::after {
   opacity: 0.4;
+}
+@media (hover: none) {
+  .image-node-view__resize-handle::after {
+    opacity: 0.35;
+  }
 }
 
 .image-container--resizing .image-node-view__resize-handle::after {

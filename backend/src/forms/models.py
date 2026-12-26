@@ -4,7 +4,7 @@ from enum import Enum
 from typing import Optional, TYPE_CHECKING, List
 
 import sqlalchemy.dialects.postgresql as pg
-from sqlmodel import SQLModel, Column, Field, Relationship
+from sqlmodel import SQLModel, Column, Field, Relationship, UniqueConstraint
 
 from src.utils.utc_now import utc_now
 
@@ -139,6 +139,9 @@ class FormResponse(SQLModel, table=True):
 
 class FormAnswer(SQLModel, table=True):
     __tablename__ = "form_answers"
+    __table_args__ = (
+        UniqueConstraint("response_id", "field_id", name="uq_form_answers_response_field"),
+    )
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     response_id: uuid.UUID = Field(foreign_key="form_responses.id", index=True)

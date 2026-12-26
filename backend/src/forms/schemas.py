@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from src.forms.models import FormFieldType, FormLayoutType
 
@@ -52,6 +52,7 @@ class FormFieldOut(BaseModel):
 
 class FieldReorderBody(BaseModel):
     field_ids: list[UUID]
+    page_updates: Optional[dict[UUID, int]] = None
 
 
 # ─── Form Schemas ─────────────────────────────────────────────────────────────
@@ -86,10 +87,10 @@ class FormOut(BaseModel):
     is_published: bool
     accepts_responses: bool
     closes_at: Optional[datetime] = None
-    is_published: Optional[bool] = None
     deleted_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
+    response_count: int = 0
     fields: list[FormFieldOut] = []
 
 
@@ -103,7 +104,6 @@ class FormListItemOut(BaseModel):
     is_published: bool
     accepts_responses: bool
     closes_at: Optional[datetime] = None
-    is_published: Optional[bool] = None
     created_at: datetime
     updated_at: datetime
     response_count: int = 0
@@ -155,6 +155,8 @@ class ResponseSummaryFieldOut(BaseModel):
     type: str
     tally: Optional[dict[str, int]] = None  # option → count, for choice fields
     text_count: Optional[int] = None  # for text fields
+    total_responses: int = 0
+    answered_count: int = 0
 
 
 # ─── Public Form Schema ───────────────────────────────────────────────────────
@@ -167,6 +169,10 @@ class PublicFormOut(BaseModel):
     background_config: dict
     layout_type: FormLayoutType
     fields: list[FormFieldOut]
+    is_accepting: bool = True
+    closed_reason: Optional[str] = None
+    closes_at: Optional[datetime] = None
+    is_preview: bool = False
 
 
 # ─── Generic API response wrappers ───────────────────────────────────────────
@@ -230,7 +236,7 @@ class EditResponseIn(BaseModel):
 
 
 class BulkDeleteResponsesIn(BaseModel):
-    response_ids: list[UUID]
+    response_ids: list[UUID] = Field(..., max_length=500)
 
 
 class BulkDeleteResponse_(BaseModel):

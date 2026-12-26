@@ -23,7 +23,10 @@ export const CustomImage = Image.extend({
       },
       fileId: {
         default: null,
-      }
+      },
+      publicId: {
+        default: null,
+      },
     };
   },
 

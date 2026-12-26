@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react';
 import type { Theme } from '../types';
 import { useAuth } from './AuthContext';
 import { preferencesApi } from '../services/api';
@@ -6,7 +6,7 @@ import { preferencesApi } from '../services/api';
 interface ThemeContextType {
   theme: Theme;
   isDark: boolean;
-  setTheme: React.Dispatch<React.SetStateAction<Theme>>;
+  setTheme: (next: Theme) => void;
   toggleTheme: () => void;
 }
 
@@ -17,48 +17,49 @@ const ThemeContext = createContext<ThemeContextType>({
   toggleTheme: () => {},
 });
 
+function isValidTheme(value: unknown): value is Theme {
+  return value === 'light' || value === 'dark' || value === 'system';
+}
+
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const { user } = useAuth();
-  const [theme, setTheme] = useState<Theme>(() => {
-    const stored = localStorage.getItem('cnote-theme') as Theme | null;
-    if (stored === 'dark' || stored === 'light' || stored === 'system') return stored;
-    return 'system';
+  const { user, setUser } = useAuth();
+  const [theme, setThemeState] = useState<Theme>(() => {
+    const stored = localStorage.getItem('cnote-theme');
+    return isValidTheme(stored) ? stored : 'system';
   });
 
-  // Track the resolved theme (light/dark) for the data-theme attribute
   const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>(() => {
-    const stored = localStorage.getItem('cnote-theme') as Theme | null;
+    const stored = localStorage.getItem('cnote-theme');
     if (stored === 'dark' || stored === 'light') return stored;
     return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   });
 
-  // Effect to sync with user preferences once they are loaded
+  // Sync with user preferences once loaded
   useEffect(() => {
-    if (user?.preferences?.theme) {
-      const serverTheme = user.preferences.theme as Theme;
-      if (serverTheme !== theme) {
-        setTheme(serverTheme);
-        localStorage.setItem('cnote-theme', serverTheme);
-      }
+    const serverTheme = user?.preferences?.theme;
+    if (isValidTheme(serverTheme)) {
+      setThemeState(prev => {
+        if (prev !== serverTheme) {
+          localStorage.setItem('cnote-theme', serverTheme);
+          return serverTheme;
+        }
+        return prev;
+      });
     }
   }, [user?.preferences?.theme]);
 
-  // Handle resolution of 'system' theme
   useEffect(() => {
     if (theme === 'system') {
-      const isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      setResolvedTheme(isDark ? 'dark' : 'light');
+      setResolvedTheme(window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     } else {
-      setResolvedTheme(theme as 'light' | 'dark');
+      setResolvedTheme(theme);
     }
   }, [theme]);
 
-  // Apply resolved theme to document
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', resolvedTheme);
   }, [resolvedTheme]);
 
-  // Listen for system theme changes
   useEffect(() => {
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
     const handleSystemChange = () => {
@@ -70,28 +71,37 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     return () => mediaQuery.removeEventListener('change', handleSystemChange);
   }, [theme]);
 
+  const setTheme = useCallback((next: Theme) => {
+    setThemeState(next);
+    localStorage.setItem('cnote-theme', next);
+    if (user) {
+      setUser(prev =>
+        prev
+          ? {
+              ...prev,
+              preferences: {
+                ...(prev.preferences || {}),
+                theme: next,
+              },
+            }
+          : prev
+      );
+      preferencesApi.update('theme', next).catch(() => {});
+    }
+  }, [user, setUser]);
+
   const toggleTheme = useCallback(() => {
-    setTheme(prev => {
-      let next: Theme;
-      if (prev === 'light') next = 'dark';
-      else if (prev === 'dark') next = 'system';
-      else next = 'light';
-      
-      localStorage.setItem('cnote-theme', next);
-      
-      // Persist to backend if logged in
-      if (user) {
-        preferencesApi.update('theme', next).catch(() => {
-          // Silently fail or handle error
-        });
-      }
-      
-      return next;
-    });
-  }, [user]);
+    const next: Theme = theme === 'light' ? 'dark' : theme === 'dark' ? 'system' : 'light';
+    setTheme(next);
+  }, [theme, setTheme]);
+
+  const value = useMemo(
+    () => ({ theme, isDark: resolvedTheme === 'dark', setTheme, toggleTheme }),
+    [theme, resolvedTheme, setTheme, toggleTheme]
+  );
 
   return (
-    <ThemeContext.Provider value={{ theme, isDark: resolvedTheme === 'dark', setTheme, toggleTheme }}>
+    <ThemeContext.Provider value={value}>
       {children}
     </ThemeContext.Provider>
   );

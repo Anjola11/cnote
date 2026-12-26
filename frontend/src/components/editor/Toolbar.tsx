@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef, useEffect, forwardRef } from 'react';
 import { createPortal } from 'react-dom';
 import type { Editor } from '@tiptap/react';
+import { CODE_LANGUAGES, slugifyHeading } from './editorExtensions';
 import './Toolbar.css';
 import ImageUploadModal from './ImageUploadModal';
 import ScriptureBlock from './ScriptureBlock';
@@ -13,19 +14,12 @@ interface ToolbarProps {
   onScriptureClick?: () => void;
 }
 
-/** Extract all headings from the editor document for the anchor popover. */
 function getEditorHeadings(editor: Editor): { level: number; text: string; id: string }[] {
   const headings: { level: number; text: string; id: string }[] = [];
   editor.state.doc.descendants((node) => {
     if (node.type.name === 'heading') {
       const text = node.textContent;
-      const id = text
-        .toLowerCase()
-        .trim()
-        .replace(/[^\w\s-]/g, '')
-        .replace(/[\s_]+/g, '-')
-        .replace(/-+/g, '-')
-        .replace(/^-|-$/g, '');
+      const id = slugifyHeading(text);
       if (id) {
         headings.push({ level: node.attrs.level, text, id });
       }
@@ -45,80 +39,96 @@ const PRESET_COLORS = [
   { value: '#EC4899', className: 'toolbar__color-swatch--pink' },
 ];
 
-/* ── helper sub-components (defined OUTSIDE the parent to keep stable identity) ── */
-
-const ToolBtn = forwardRef<HTMLButtonElement, { active?: boolean; onClick: () => void; children: React.ReactNode; title: string; }>(
-  ({ active, onClick, children, title }, ref) => {
-    return (
-      <button
-        ref={ref}
-        className={`toolbar__btn ${active ? 'toolbar__btn--active' : ''}`}
-        onClick={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          (e.currentTarget as HTMLButtonElement).blur();
-          onClick();
-        }}
-        title={title}
-        aria-label={title}
-        type="button"
-      >
-        {children}
-      </button>
-    );
+const ToolBtn = forwardRef<
+  HTMLButtonElement,
+  {
+    active?: boolean;
+    disabled?: boolean;
+    onClick: () => void;
+    children: React.ReactNode;
+    title: string;
   }
-);
+>(({ active, disabled, onClick, children, title }, ref) => {
+  return (
+    <button
+      ref={ref}
+      className={`toolbar__btn ${active ? 'toolbar__btn--active' : ''}`}
+      disabled={disabled}
+      aria-pressed={active !== undefined ? active : undefined}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        (e.currentTarget as HTMLButtonElement).blur();
+        onClick();
+      }}
+      title={title}
+      aria-label={title}
+      type="button"
+    >
+      {children}
+    </button>
+  );
+});
 
-function ToolbarPopover({ children, anchorRef, onClose }: { children: React.ReactNode, anchorRef: React.RefObject<HTMLElement | null>, onClose: () => void }) {
+function ToolbarPopover({
+  children,
+  anchorRef,
+  onClose,
+}: {
+  children: React.ReactNode;
+  anchorRef: React.RefObject<HTMLElement | null>;
+  onClose: () => void;
+}) {
   const [pos, setPos] = useState({ top: 0, left: 0, placement: 'bottom' as 'top' | 'bottom' });
   const popoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const updatePosition = () => {
-      if (anchorRef.current) {
-        const rect = anchorRef.current.getBoundingClientRect();
-        const isMobile = window.innerWidth <= 768;
-        
-        // Ensure popover doesn't go off screen horizontally
-        const popoverWidth = 200; // estimated
-        let left = rect.left;
-        if (left + popoverWidth > window.innerWidth - 10) {
-          left = window.innerWidth - popoverWidth - 10;
-        }
-        if (left < 10) left = 10;
+      if (!anchorRef.current) return;
+      const rect = anchorRef.current.getBoundingClientRect();
+      const isMobile = window.innerWidth <= 768;
+      const popoverWidth = popoverRef.current?.offsetWidth || 260;
 
-        if (isMobile) {
-          setPos({
-            top: rect.top - 8,
-            left,
-            placement: 'top'
-          });
-        } else {
-          setPos({
-            top: rect.bottom + 8,
-            left,
-            placement: 'bottom'
-          });
-        }
+      let left = rect.left;
+      if (left + popoverWidth > window.innerWidth - 10) {
+        left = window.innerWidth - popoverWidth - 10;
       }
+      if (left < 10) left = 10;
+
+      setPos({
+        top: isMobile ? rect.top - 8 : rect.bottom + 8,
+        left,
+        placement: isMobile ? 'top' : 'bottom',
+      });
     };
 
     updatePosition();
+    const raf = requestAnimationFrame(updatePosition);
     window.addEventListener('resize', updatePosition);
     window.addEventListener('scroll', updatePosition, true);
 
     const handleClickOutside = (e: MouseEvent) => {
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node) &&
-          anchorRef.current && !anchorRef.current.contains(e.target as Node)) {
+      if (
+        popoverRef.current &&
+        !popoverRef.current.contains(e.target as Node) &&
+        anchorRef.current &&
+        !anchorRef.current.contains(e.target as Node)
+      ) {
         onClose();
       }
     };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
     document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
 
     return () => {
+      cancelAnimationFrame(raf);
       window.removeEventListener('resize', updatePosition);
       window.removeEventListener('scroll', updatePosition, true);
       document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
     };
   }, [anchorRef, onClose]);
 
@@ -129,7 +139,7 @@ function ToolbarPopover({ children, anchorRef, onClose }: { children: React.Reac
   }, [pos.top, pos.left]);
 
   return createPortal(
-    <div 
+    <div
       ref={popoverRef}
       className={`toolbar__popover-portal toolbar__popover-portal--${pos.placement}`}
     >
@@ -138,8 +148,6 @@ function ToolbarPopover({ children, anchorRef, onClose }: { children: React.Reac
     document.body
   );
 }
-
-/* ── main component ── */
 
 export default function Toolbar({ editor, noteId, disabled = false }: ToolbarProps) {
   const [showColorPicker, setShowColorPicker] = useState(false);
@@ -159,35 +167,53 @@ export default function Toolbar({ editor, noteId, disabled = false }: ToolbarPro
 
   const [showScripturePopover, setShowScripturePopover] = useState(false);
 
+  const openLinkEditor = useCallback(() => {
+    if (!editor) return;
+    const existingHref = editor.getAttributes('link')?.href || '';
+    setLinkUrl(existingHref);
+    setShowLinkInput(prev => !prev);
+  }, [editor]);
+
   const applyLink = useCallback(() => {
     if (!editor) return;
-    if (!linkUrl.trim()) {
+    const trimmed = linkUrl.trim();
+    if (!trimmed) {
       editor.chain().focus().extendMarkRange('link').unsetLink().run();
     } else {
-      let url = linkUrl.trim();
-      // Don't prepend https:// for anchor (#) links
-      if (!url.startsWith('#') && !/^https?:\/\//i.test(url)) url = 'https://' + url;
-      const isAnchor = url.startsWith('#');
+      let url = trimmed;
+      if (!url.startsWith('#') && !/^https?:\/\//i.test(url) && !/^mailto:/i.test(url)) {
+        url = 'https://' + url;
+      }
+      const isInternalOrMail = url.startsWith('#') || /^mailto:/i.test(url);
       editor.chain().focus().extendMarkRange('link').setLink({
         href: url,
-        target: isAnchor ? null : '_blank',
+        target: isInternalOrMail ? null : '_blank',
       }).run();
     }
     setShowLinkInput(false);
     setLinkUrl('');
   }, [editor, linkUrl]);
 
-  /** Insert an anchor link to a heading on the current selection. */
-  const applyAnchorLink = useCallback((headingId: string) => {
+  const removeLink = useCallback(() => {
     if (!editor) return;
-    editor.chain().focus().extendMarkRange('link').setLink({
-      href: `#${headingId}`,
-      target: null,
-    }).run();
-    setShowAnchorPicker(false);
+    editor.chain().focus().extendMarkRange('link').unsetLink().run();
+    setShowLinkInput(false);
+    setLinkUrl('');
   }, [editor]);
 
-  // Visual Viewport logic for mobile
+  const applyAnchorLink = useCallback(
+    (headingId: string) => {
+      if (!editor) return;
+      editor.chain().focus().extendMarkRange('link').setLink({
+        href: `#${headingId}`,
+        target: null,
+      }).run();
+      setShowAnchorPicker(false);
+    },
+    [editor]
+  );
+
+  // Visual Viewport logic for mobile keyboard positioning
   useEffect(() => {
     if (window.visualViewport && window.innerWidth <= 768) {
       const updateToolbarPosition = () => {
@@ -195,24 +221,14 @@ export default function Toolbar({ editor, noteId, disabled = false }: ToolbarPro
         if (!toolbar) return;
         const viewport = window.visualViewport;
         if (!viewport) return;
-        
-        // Accurate keyboard offset calculation:
-        // window.innerHeight is layout viewport height.
-        // viewport.height + viewport.offsetTop is the bottom edge of the visual viewport.
         const offsetBottom = Math.max(0, window.innerHeight - (viewport.height + viewport.offsetTop));
-        
-        // Apply the offset. We add 12px for the margin we want from the keyboard/bottom edge.
         toolbar.style.bottom = `${offsetBottom + 12}px`;
-        // Add a smooth transition for the bottom property
         toolbar.style.transition = 'bottom 0.1s ease-out';
       };
 
       updateToolbarPosition();
-      
-      // Listen to both resize and scroll on visualViewport
       window.visualViewport.addEventListener('resize', updateToolbarPosition);
       window.visualViewport.addEventListener('scroll', updateToolbarPosition);
-      
       return () => {
         window.visualViewport?.removeEventListener('resize', updateToolbarPosition);
         window.visualViewport?.removeEventListener('scroll', updateToolbarPosition);
@@ -220,11 +236,34 @@ export default function Toolbar({ editor, noteId, disabled = false }: ToolbarPro
     }
   }, []);
 
-  // Don't render anything when the editor isn't ready
   if (!editor) return null;
 
+  const isInLink = editor.isActive('link');
+
   return (
-    <div className={`toolbar ${disabled ? 'toolbar--disabled' : ''}`}>
+    <div
+      className={`toolbar ${disabled ? 'toolbar--disabled' : ''}`}
+      role="toolbar"
+      aria-label="Formatting toolbar"
+    >
+      {/* Undo / Redo */}
+      <ToolBtn
+        disabled={!editor.can().undo()}
+        onClick={() => editor.chain().focus().undo().run()}
+        title="Undo"
+      >
+        <i className="fa-solid fa-rotate-left" />
+      </ToolBtn>
+      <ToolBtn
+        disabled={!editor.can().redo()}
+        onClick={() => editor.chain().focus().redo().run()}
+        title="Redo"
+      >
+        <i className="fa-solid fa-rotate-right" />
+      </ToolBtn>
+
+      <span className="toolbar__divider" />
+
       {/* Headings */}
       <ToolBtn active={editor.isActive('heading', { level: 1 })} onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()} title="Heading 1">
         <span className="toolbar__text-btn">H1</span>
@@ -251,22 +290,19 @@ export default function Toolbar({ editor, noteId, disabled = false }: ToolbarPro
       <ToolBtn active={editor.isActive('strike')} onClick={() => editor.chain().focus().toggleStrike().run()} title="Strikethrough">
         <i className="fa-solid fa-strikethrough" />
       </ToolBtn>
+      <ToolBtn active={editor.isActive('code')} onClick={() => editor.chain().focus().toggleCode().run()} title="Inline Code">
+        <i className="fa-solid fa-code" />
+      </ToolBtn>
 
       <span className="toolbar__divider" />
 
-      {/* Link */}
+      {/* Link (supports editing & unlinking existing link) */}
       <div className="toolbar__link-wrapper">
         <ToolBtn
           ref={linkBtnRef}
-          active={editor.isActive('link')}
-          onClick={() => {
-            if (editor.isActive('link')) {
-              editor.chain().focus().unsetLink().run();
-            } else {
-              setShowLinkInput(!showLinkInput);
-            }
-          }}
-          title="Insert Link"
+          active={isInLink || showLinkInput}
+          onClick={openLinkEditor}
+          title={isInLink ? 'Edit Link' : 'Insert Link'}
         >
           <i className="fa-solid fa-link" />
         </ToolBtn>
@@ -278,31 +314,81 @@ export default function Toolbar({ editor, noteId, disabled = false }: ToolbarPro
                 placeholder="https://example.com"
                 value={linkUrl}
                 onChange={e => setLinkUrl(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter') applyLink(); if (e.key === 'Escape') setShowLinkInput(false); }}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') applyLink();
+                  if (e.key === 'Escape') setShowLinkInput(false);
+                }}
                 className="toolbar__link-input"
                 autoFocus
               />
-              <button className="toolbar__link-apply" onClick={applyLink} type="button" title="Apply link" aria-label="Apply link">
+              <button
+                className="toolbar__link-apply"
+                onClick={applyLink}
+                type="button"
+                title="Apply link"
+                aria-label="Apply link"
+              >
                 <i className="fa-solid fa-check" />
               </button>
+              {isInLink && (
+                <button
+                  className="toolbar__link-apply"
+                  onClick={removeLink}
+                  type="button"
+                  title="Remove link"
+                  aria-label="Remove link"
+                  style={{ color: 'var(--danger)' }}
+                >
+                  <i className="fa-solid fa-link-slash" />
+                </button>
+              )}
             </div>
           </ToolbarPopover>
         )}
       </div>
 
-      {/* Color picker */}
+      {/* Color picker with reset option */}
       <div className="toolbar__color-wrapper">
-        <ToolBtn ref={colorBtnRef} active={false} onClick={() => setShowColorPicker(!showColorPicker)} title="Text Color">
+        <ToolBtn
+          ref={colorBtnRef}
+          active={showColorPicker}
+          onClick={() => setShowColorPicker(!showColorPicker)}
+          title="Text Color"
+        >
           <i className="fa-solid fa-palette" />
         </ToolBtn>
         {showColorPicker && (
           <ToolbarPopover anchorRef={colorBtnRef} onClose={() => setShowColorPicker(false)}>
             <div className="toolbar__color-popover">
+              <button
+                type="button"
+                className="toolbar__color-swatch"
+                title="Default color (reset)"
+                aria-label="Reset text color"
+                onClick={() => {
+                  editor.chain().focus().unsetColor().run();
+                  setShowColorPicker(false);
+                }}
+                style={{
+                  background: 'var(--bg-card)',
+                  border: '1px solid var(--border)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: 10,
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <i className="fa-solid fa-droplet-slash" />
+              </button>
               {PRESET_COLORS.map(c => (
                 <button
                   key={c.value}
                   className={`toolbar__color-swatch ${c.className}`}
-                  onClick={() => { editor.chain().focus().setColor(c.value).run(); setShowColorPicker(false); }}
+                  onClick={() => {
+                    editor.chain().focus().setColor(c.value).run();
+                    setShowColorPicker(false);
+                  }}
                   aria-label={`Color ${c.value}`}
                   type="button"
                 />
@@ -311,7 +397,10 @@ export default function Toolbar({ editor, noteId, disabled = false }: ToolbarPro
                 <input
                   type="color"
                   className="toolbar__color-native"
-                  onChange={e => { editor.chain().focus().setColor(e.target.value).run(); setShowColorPicker(false); }}
+                  onChange={e => {
+                    editor.chain().focus().setColor(e.target.value).run();
+                    setShowColorPicker(false);
+                  }}
                   title="Custom color"
                 />
               </div>
@@ -336,7 +425,11 @@ export default function Toolbar({ editor, noteId, disabled = false }: ToolbarPro
               {(() => {
                 const headings = editor ? getEditorHeadings(editor) : [];
                 if (headings.length === 0) {
-                  return <div className="toolbar__anchor-empty">No headings found.<br />Add H1, H2, or H3 headings first.</div>;
+                  return (
+                    <div className="toolbar__anchor-empty">
+                      No headings found.<br />Add H1, H2, or H3 headings first.
+                    </div>
+                  );
                 }
                 return headings.map((h, i) => (
                   <button
@@ -393,13 +486,14 @@ export default function Toolbar({ editor, noteId, disabled = false }: ToolbarPro
         <i className="fa-solid fa-image" />
       </ToolBtn>
 
-      <ImageUploadModal 
+      <ImageUploadModal
         isOpen={showImageModal}
         onClose={() => setShowImageModal(false)}
         onInsert={(attrs) => editor.chain().focus().setImage(attrs as any).run()}
         noteId={noteId}
       />
 
+      {/* Code Block (shared CODE_LANGUAGES) */}
       <div className="toolbar__lang-wrapper">
         <ToolBtn
           ref={langBtnRef}
@@ -418,34 +512,29 @@ export default function Toolbar({ editor, noteId, disabled = false }: ToolbarPro
         {showLangPicker && (
           <ToolbarPopover anchorRef={langBtnRef} onClose={() => setShowLangPicker(false)}>
             <div className="toolbar__lang-popover">
-              {['javascript', 'typescript', 'rust', 'go', 'python', 'cpp', 'csharp', 'verilog', 'vhdl', 'x86asm'].map(lang => (
+              {CODE_LANGUAGES.map(lang => (
                 <button
-                  key={lang}
+                  key={lang.value}
                   className="toolbar__lang-option"
                   onClick={() => {
-                    editor.chain().focus().toggleCodeBlock({ language: lang }).run();
+                    editor
+                      .chain()
+                      .focus()
+                      .toggleCodeBlock(lang.value === 'null' ? undefined : { language: lang.value })
+                      .run();
                     setShowLangPicker(false);
                   }}
                   type="button"
                 >
-                  {lang}
+                  {lang.label}
                 </button>
               ))}
-              <button
-                className="toolbar__lang-option"
-                onClick={() => {
-                  editor.chain().focus().toggleCodeBlock().run();
-                  setShowLangPicker(false);
-                }}
-                type="button"
-              >
-                auto
-              </button>
             </div>
           </ToolbarPopover>
         )}
       </div>
 
+      {/* Scripture */}
       <div className="toolbar__scripture-wrapper">
         <ToolBtn
           ref={scriptureBtnRef}
@@ -455,7 +544,7 @@ export default function Toolbar({ editor, noteId, disabled = false }: ToolbarPro
         >
           <i className="fa-solid fa-book-bible" />
         </ToolBtn>
-        
+
         <ScriptureBlock
           isOpen={showScripturePopover}
           onClose={() => setShowScripturePopover(false)}

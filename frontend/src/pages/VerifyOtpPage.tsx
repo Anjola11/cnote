@@ -9,22 +9,70 @@ import Logo from '../components/ui/Logo';
 import './VerifyOtpPage.css';
 
 const OTP_LENGTH = 6;
+const VERIFY_CONTEXT_KEY = 'cnote_verify_context';
+
+interface VerifyContext {
+  email?: string;
+  uid?: string;
+}
+
+function readStoredVerifyContext(): VerifyContext {
+  try {
+    const raw = sessionStorage.getItem(VERIFY_CONTEXT_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    return {
+      email: typeof parsed.email === 'string' ? parsed.email : undefined,
+      uid: typeof parsed.uid === 'string' ? parsed.uid : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredVerifyContext(ctx: VerifyContext) {
+  try {
+    if (ctx.email || ctx.uid) {
+      sessionStorage.setItem(VERIFY_CONTEXT_KEY, JSON.stringify(ctx));
+    }
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+function clearStoredVerifyContext() {
+  try {
+    sessionStorage.removeItem(VERIFY_CONTEXT_KEY);
+  } catch {
+    // Ignore
+  }
+}
 
 export default function VerifyOtpPage() {
   const { user, setUser } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const state = location.state as { email?: string; uid?: string } | null;
+  const state = location.state as { email?: string; uid?: string; fromSignup?: boolean } | null;
 
-  const verifyEmail = user?.email || state?.email;
-  const verifyUid = user?.uid || state?.uid;
+  const stored = readStoredVerifyContext();
+  const verifyEmail = user?.email || state?.email || stored.email;
+  const verifyUid = user?.uid || state?.uid || stored.uid;
 
   const [otp, setOtp] = useState<string[]>(Array(OTP_LENGTH).fill(''));
   const [loading, setLoading] = useState(false);
   const [resending, setResending] = useState(false);
-  const [cooldown, setCooldown] = useState(0);
+  const [cooldown, setCooldown] = useState(state?.fromSignup ? 60 : 0);
   const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const formRef = useRef<HTMLDivElement>(null);
+  const lastAutoSubmittedCodeRef = useRef<string | null>(null);
+
+  // Persist email/uid so refreshing /verify doesn't kick the user back to /login
+  useEffect(() => {
+    if (verifyEmail || verifyUid) {
+      writeStoredVerifyContext({ email: verifyEmail, uid: verifyUid });
+    }
+  }, [verifyEmail, verifyUid]);
 
   const focusOtpIndex = useCallback((index: number) => {
     inputRefs.current[Math.min(Math.max(index, 0), OTP_LENGTH - 1)]?.focus();
@@ -52,22 +100,30 @@ export default function VerifyOtpPage() {
     return true;
   }, [focusOtpIndex, otp]);
 
-  // If user is already verified, go to feed
+  // If user is already verified, clear context and go to feed
   useEffect(() => {
     if (user?.is_verified) {
+      clearStoredVerifyContext();
       navigate('/feed', { replace: true });
     }
   }, [user, navigate]);
 
-  // Entrance animation
+  // Entrance animation (respect reduced motion, never leave stuck invisible)
   useEffect(() => {
-    if (formRef.current) {
-      gsap.fromTo(
-        formRef.current.children,
-        { opacity: 0, y: 16 },
-        { opacity: 1, y: 0, duration: 0.4, stagger: 0.07, delay: 0.15, ease: 'power2.out' }
-      );
-    }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!formRef.current) return;
+    const tween = gsap.from(formRef.current.children, {
+      opacity: 0,
+      y: 16,
+      duration: 0.4,
+      stagger: 0.07,
+      delay: 0.08,
+      ease: 'power2.out',
+      clearProps: 'opacity,transform',
+    });
+    return () => {
+      tween.kill();
+    };
   }, []);
 
   // Cooldown timer
@@ -89,6 +145,49 @@ export default function VerifyOtpPage() {
   useEffect(() => {
     inputRefs.current[0]?.focus();
   }, []);
+
+  const handleVerify = useCallback(async (overrideCode?: string) => {
+    const code = overrideCode ?? otp.join('');
+    if (code.length !== OTP_LENGTH) {
+      toast.error('Please enter the full 6-digit code.');
+      return;
+    }
+    if (!verifyUid && !verifyEmail) {
+      toast.error('Session lost. Please sign up or log in again.');
+      return;
+    }
+    if (loading) return;
+
+    setLoading(true);
+    try {
+      const res = await authApi.verifyOtp(verifyUid, code, 'signup', verifyEmail);
+      clearStoredVerifyContext();
+      setUser(res.data.data);
+      toast.success('Email verified');
+      navigate('/feed', { replace: true });
+    } catch (err: any) {
+      toast.error(getUserErrorMessage(err, 'Invalid OTP. Please try again.'));
+      // Clear inputs on failure
+      lastAutoSubmittedCodeRef.current = null;
+      setOtp(Array(OTP_LENGTH).fill(''));
+      inputRefs.current[0]?.focus();
+    } finally {
+      setLoading(false);
+    }
+  }, [otp, verifyUid, verifyEmail, loading, setUser, navigate]);
+
+  // Auto-submit once when all 6 digits are filled
+  useEffect(() => {
+    const code = otp.join('');
+    if (code.length === OTP_LENGTH && /^\d{6}$/.test(code) && !loading) {
+      if (lastAutoSubmittedCodeRef.current !== code) {
+        lastAutoSubmittedCodeRef.current = code;
+        void handleVerify(code);
+      }
+    } else if (code.length < OTP_LENGTH) {
+      lastAutoSubmittedCodeRef.current = null;
+    }
+  }, [otp, loading, handleVerify]);
 
   const handleChange = (index: number, value: string) => {
     const digitsOnly = value.replace(/\D/g, '');
@@ -136,32 +235,10 @@ export default function VerifyOtpPage() {
     }
   };
 
-  const handleVerify = useCallback(async () => {
-    const code = otp.join('');
-    if (code.length !== OTP_LENGTH) {
-      toast.error('Please enter the full 6-digit code.');
-      return;
-    }
-    if (!verifyUid) {
-      toast.error('Session lost. Please sign up or log in again.');
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const res = await authApi.verifyOtp(verifyUid, code, 'signup');
-      setUser(res.data.data);
-      toast.success('Email verified successfully!');
-      navigate('/feed', { replace: true });
-    } catch (err: any) {
-      toast.error(getUserErrorMessage(err, 'Invalid OTP. Please try again.'));
-      // Clear inputs on failure
-      setOtp(Array(OTP_LENGTH).fill(''));
-      inputRefs.current[0]?.focus();
-    } finally {
-      setLoading(false);
-    }
-  }, [otp, user, setUser, navigate]);
+  const handleFormSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void handleVerify();
+  };
 
   const handleResend = async () => {
     if (cooldown > 0 || !verifyEmail) return;
@@ -177,7 +254,7 @@ export default function VerifyOtpPage() {
     }
   };
 
-  if (!verifyEmail || !verifyUid) {
+  if (!verifyEmail && !verifyUid) {
     return <Navigate to="/login" replace />;
   }
 
@@ -185,65 +262,66 @@ export default function VerifyOtpPage() {
     <div className="verify-page">
       <div className="verify-page__accent-bar" />
       <div className="verify-page__container" ref={formRef}>
-        <Link to="/" className="verify-page__logo" style={{ opacity: 0 }}>
+        <Link to="/" className="verify-page__logo">
           <Logo />
         </Link>
 
-        <div className="verify-page__icon-wrapper" style={{ opacity: 0 }}>
+        <div className="verify-page__icon-wrapper" aria-hidden="true">
           <i className="fa-solid fa-envelope-circle-check" />
         </div>
 
-        <h2 className="verify-page__heading" style={{ opacity: 0 }}>Verify your email</h2>
-        <p className="verify-page__sub" style={{ opacity: 0 }}>
-          We sent a 6-digit code to <strong>{verifyEmail}</strong>. Enter it below to activate your account.
+        <h2 className="verify-page__heading">Verify your email</h2>
+        <p className="verify-page__sub">
+          We sent a 6-digit code to <strong>{verifyEmail || 'your email'}</strong>. Enter it below to activate your account.
         </p>
 
-        <div className="verify-page__otp-inputs" style={{ opacity: 0 }}>
-          {otp.map((digit, i) => (
-            <input
-              key={i}
-              ref={el => { inputRefs.current[i] = el; }}
-              type="text"
-              inputMode="numeric"
-              maxLength={1}
-              className="verify-page__otp-input"
-              value={digit}
-              onChange={e => handleChange(i, e.target.value)}
-              onKeyDown={e => handleKeyDown(i, e)}
-              onPaste={e => handlePaste(e, i)}
-              onFocus={e => e.currentTarget.select()}
-              autoComplete="one-time-code"
-              aria-label={`OTP digit ${i + 1}`}
-              pattern="[0-9]*"
-            />
-          ))}
-        </div>
+        <form onSubmit={handleFormSubmit} className="verify-page__form">
+          <div className="verify-page__otp-inputs">
+            {otp.map((digit, i) => (
+              <input
+                key={i}
+                ref={el => { inputRefs.current[i] = el; }}
+                type="text"
+                inputMode="numeric"
+                maxLength={1}
+                className="verify-page__otp-input"
+                value={digit}
+                onChange={e => handleChange(i, e.target.value)}
+                onKeyDown={e => handleKeyDown(i, e)}
+                onPaste={e => handlePaste(e, i)}
+                onFocus={e => e.currentTarget.select()}
+                autoComplete="one-time-code"
+                aria-label={`OTP digit ${i + 1}`}
+                pattern="[0-9]*"
+              />
+            ))}
+          </div>
 
-        <div style={{ opacity: 0 }}>
           <Button
+            type="submit"
             variant="primary"
             size="lg"
             fullWidth
             loading={loading}
-            onClick={handleVerify}
             icon="fa-solid fa-check-circle"
           >
             Verify Account
           </Button>
-        </div>
+        </form>
 
-        <div className="verify-page__resend" style={{ opacity: 0 }}>
+        <div className="verify-page__resend">
           <span>Didn't receive the code?</span>
           <button
+            type="button"
             className="verify-page__resend-btn"
             onClick={handleResend}
-            disabled={cooldown > 0 || resending}
+            disabled={cooldown > 0 || resending || !verifyEmail}
           >
             {resending ? 'Sending...' : cooldown > 0 ? `Resend in ${cooldown}s` : 'Resend OTP'}
           </button>
         </div>
 
-        <p className="verify-page__hint" style={{ opacity: 0 }}>
+        <p className="verify-page__hint">
           Check your spam folder if you don't see the email.
         </p>
       </div>

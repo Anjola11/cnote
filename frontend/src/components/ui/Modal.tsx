@@ -96,8 +96,10 @@ export default function Modal({ isOpen, onClose, children, title }: ModalProps) 
         focusTimeoutRef.current = null;
       }
 
-      document.body.style.overflow = '';
       window.__cnoteModalOpenCount = Math.max(0, (window.__cnoteModalOpenCount ?? 1) - 1);
+      if (window.__cnoteModalOpenCount === 0) {
+        document.body.style.overflow = '';
+      }
 
       // Do NOT restore focus here at all.
       // Let the caller (onClose handler) decide what to focus next.

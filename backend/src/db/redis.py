@@ -3,10 +3,14 @@ from src.config import Config
 
 from src.utils.logger import logger
 
-# Initialize
+# Initialize with explicit timeouts so a Redis blip never hangs worker coroutines
 redis_client = Redis.from_url(
     Config.REDIS_URL,
-    decode_responses=True
+    decode_responses=True,
+    socket_connect_timeout=2,
+    socket_timeout=2,
+    health_check_interval=30,
+    retry_on_timeout=True,
 )
 
 async def check_redis_connection():
